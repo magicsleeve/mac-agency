@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from macagency import client, hooks, launch, logs, paths, sessions  # noqa: E402
-from macagency.apps import guess_target_bundle, terminal_address  # noqa: E402
+from macagency.apps import agent_pid, guess_target_bundle  # noqa: E402
 from macagency.model import PayloadError, ProtocolError  # noqa: E402
 
 
@@ -66,10 +66,13 @@ def main() -> int:
             update = module.to_status(args.event, payload)
             if update and update[1] == "started":
                 launch.link(module.AGENT, update[0], guess_target_bundle())
+                # 에이전트 PID도 기록한다: MCP 서버(pin_session)가 PID로 이 세션을 찾는다. 새 세션은 첫 지시 대기(!)
+                sessions.set_status(module.AGENT, update[0], sessions.current_or(module.AGENT, update[0], "stop"),
+                                    agent_pid())
             elif update:
-                # 터미널 주소도 갱신한다 (답장 창이 닫힌 '!' 세션에 보낼 때 씀). 도구 호출마다 오는 PostToolUse는 가볍게 넘긴다
-                address = None if args.event.lower() == "posttooluse" else terminal_address()
-                sessions.set_status(module.AGENT, update[0], update[1], address)
+                # 에이전트 PID도 갱신한다. 도구 호출마다 오는 PostToolUse는 가볍게 넘긴다(ps를 부르지 않음)
+                light = args.event.lower() == "posttooluse"
+                sessions.set_status(module.AGENT, update[0], update[1], None if light else agent_pid())
             return 0
         request = module.to_request(args.event, payload)
         if request is None:

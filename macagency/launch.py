@@ -91,9 +91,7 @@ def link(agent: str, session: str, target_bundle: Optional[str]) -> bool:
         return False
     pins.add(agent, session, record.get("project") or "", record.get("folder") or "", target_bundle,
              launch=record["id"])
-    from macagency.apps import terminal_address
-
-    sessions.set_status(agent, session, "stop", terminal_address())
+    sessions.set_status(agent, session, "stop")
     record["session"] = session
     record["linked"] = time.time()
     atomic_write(_record_path(record["id"]), json.dumps(record, ensure_ascii=False) + "\n")

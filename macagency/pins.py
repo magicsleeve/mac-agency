@@ -6,6 +6,7 @@
 """
 
 import json
+import os
 import time
 from typing import Any, Dict, List
 
@@ -57,6 +58,38 @@ def add_from_request(request_id: str) -> Dict[str, Any]:
                entry.get("target_bundle"))
 
 
+def add_from_expired(agent: str, session: str) -> Dict[str, Any]:
+    """시간이 지난 요청 카드에서 그 세션을 고정한다."""
+    found = next((e for e in sessions.expired_requests(agent) if e["session"] == session), None)
+    if found is None:
+        raise ValueError("시간이 지난 요청을 찾을 수 없습니다.")
+    return add(agent, session, found.get("project") or "", found.get("cwd") or "", found.get("target_bundle"))
+
+
+def _current_session(agent: str) -> str:
+    """이 프로세스를 실행한 에이전트의 지금 세션 (MCP 서버·pin this 명령에서 부른다)."""
+    from macagency.apps import agent_pid
+
+    process = agent_pid()
+    if process is None:
+        raise ValueError("Couldn't find the %s process that started this command." % agent)
+    session = sessions.find_by_process(agent, process)
+    if session is None:
+        raise ValueError("Mac Agency hasn't seen this %s session yet. Its hooks record a session when you send a "
+                         "message; if Mac Agency was installed after this session started, restart the session." % agent)
+    return session
+
+
+def pin_current(agent: str, cwd: str, target_bundle) -> Dict[str, Any]:
+    """에이전트가 자기 세션을 고정한다 (MCP pin_session)."""
+    session = _current_session(agent)
+    return add(agent, session, os.path.basename(cwd.rstrip("/")) if cwd else "", cwd, target_bundle)
+
+
+def unpin_current(agent: str) -> bool:
+    return remove(agent, _current_session(agent))
+
+
 def remove(agent: str, session: str) -> bool:
     pins = load()
     kept = [p for p in pins if (p["agent"], p["session"]) != (agent, session)]
@@ -78,10 +111,7 @@ def for_agent(agent: str, entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         else:
             # 요청이 끝났어도 세션은 여전히 기다릴 수 있다 (예: 완료 알림을 답장 없이 닫음 → 다음 지시 대기)
             status = {"permission": "permission", "stop": "stop"}.get(sessions.current(agent, pin["session"]), "none")
-        from macagency import send  # send가 sessions를 불러오므로 늦게 import
-
         result.append({"session": pin["session"], "project": pin.get("project") or "", "cwd": pin.get("cwd") or "",
                        "target_bundle": pin.get("target_bundle"), "status": status,
-                       "pending_id": mine[0].get("id") if mine else None,
-                       "can_send": status == "stop" and not mine and send.can_send(agent, pin["session"])})
+                       "pending_id": mine[0].get("id") if mine else None})
     return result

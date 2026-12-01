@@ -88,6 +88,20 @@ struct AgentState: Decodable, Identifiable {
     let pins: [PinState]?  // 나중에 추가된 필드
     let can_launch: Bool?  // + 버튼 (나중에 추가된 필드)
     let starting: [StartingState]?
+    let expired: [ExpiredItem]?  // 응답 시간이 지난 요청 (나중에 추가된 필드)
+}
+
+/// 응답 시간이 지나 훅이 끝났지만 세션은 아직 기다리는 요청. 입력은 막고 시간 초과를 표시한다
+struct ExpiredItem: Decodable {
+    let session: String
+    let kind: String
+    let title: String
+    let body: String
+    let actions: [String]
+    let project: String
+    let target_bundle: String?
+    let at: Double
+    let pinned: Bool
 }
 
 /// + 버튼으로 실행했지만 아직 세션 시작 훅이 오지 않은 것
@@ -117,6 +131,7 @@ struct PendingItem: Decodable, Identifiable {
     let can_answer: Bool
     let session: String?  // 나중에 추가된 필드
     let pinned: Bool?
+    let target_bundle: String?  // 나중에 추가된 필드
 }
 
 /// 고정(핀)한 세션. status: permission(?) | stop(!) | none(-)
@@ -127,7 +142,6 @@ struct PinState: Decodable, Identifiable {
     let target_bundle: String?
     let status: String
     let pending_id: String?
-    let can_send: Bool?  // 답장 창이 닫힌 '!' 세션에 터미널로 보낼 수 있는지 (나중에 추가된 필드)
     var id: String { "pin:" + session }
 }
 
@@ -278,12 +292,17 @@ final class Store: ObservableObject {
     }
 
     /// 답장 창이 닫힌 '!' 세션: 그 세션의 터미널(herdr·Terminal·iTerm)에 직접 입력한다
-    func send(agent: String, session: String, text: String) {
-        busy.insert(session)
+    func pinExpired(agent: String, session: String) {
         Task {
-            let (status, _) = await runPython("macagency", ["send", agent, session, text])
-            if status != 0 { error = L("보내지 못했습니다 — 터미널 탭이 닫혔거나 작업 중일 수 있어요", "Couldn't send — the terminal tab may be closed or busy") }
-            busy.remove(session)
+            let (status, _) = await runPython("macagency", ["pin", "expired", agent, session])
+            if status != 0 { error = L("고정하지 못했습니다", "Couldn't pin") }
+            await refresh()
+        }
+    }
+
+    func clearExpired(agent: String, session: String) {
+        Task {
+            _ = await runPython("macagency", ["expired", "clear", agent, session])
             await refresh()
         }
     }
@@ -415,11 +434,35 @@ struct PinButton: View {
     }
 }
 
+/// 에이전트가 떠 있는 앱(터미널)을 앞으로 가져온다
+func openApp(_ bundle: String?) {
+    guard let bundle = bundle, !bundle.isEmpty,
+          let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return }
+    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+}
+
+/// 카드 머리의 창으로 이동 아이콘 (핀 옆, 항상 보인다)
+struct WindowButton: View {
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "macwindow.and.cursorarrow").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!enabled)
+        .help(enabled ? L("창으로 이동", "Open window") : L("어느 창인지 몰라요", "Window unknown"))
+    }
+}
+
 struct PendingCard: View {
     @EnvironmentObject var store: Store
     let agent: String
     let item: PendingItem
     var waiting: Int = 1  // 같은 세션에서 기다리는 요청 수 (이것 포함)
+    var keepShown: () -> Void = {}  // 핀을 바꿔 아이콘 순서가 바뀌어도 이 카드를 계속 보이게 한다
+    var collapse: () -> Void = {}  // 카드만 접는다 (고정한 세션의 ✕)
     @State private var showAll = false
     @State private var reply = ""
 
@@ -438,16 +481,26 @@ struct PendingCard: View {
                 if let session = item.session, !session.isEmpty, item.can_answer {
                     let pinned = item.pinned ?? false
                     PinButton(pinned: pinned) {
+                        keepShown()
                         if pinned { store.unpin(agent: agent, session: session) } else { store.pin(item) }
                     }
                 }
-                if item.kind == "stop" && item.can_answer {
-                    // 답장 없이 닫는다: 에이전트는 그대로 멈추고, 이 항목과 알림이 사라진다
-                    Button { store.respond(item, "dismiss") } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless).help(L("닫기", "Dismiss")).disabled(store.busy.contains(item.id))
+                // 버튼으로 답할 수 있는 요청은 대기를 그대로 두고 창만 연다 (창에서 답하면 훅이 알아챈다).
+                // 버튼이 없는 요청(질문·플랜 승인 등)은 창에서 답해야 하므로 대기를 끝내고 연다.
+                WindowButton(enabled: true) {
+                    if answerable { openApp(item.target_bundle) } else { store.respond(item, "click") }
                 }
+                .disabled(busy)
+                // ✕ (항상 보인다). 고정한 세션: 카드만 접는다(훅은 계속 기다려서 다시 펼쳐 답할 수 있다).
+                // 고정하지 않은 세션: 결정·답장 없이 훅을 끝낸다. 승인 요청은 터미널 프롬프트로 넘어가고, 작업 완료는 그대로 멈춘다
+                let pinned = item.pinned ?? false
+                Button { if pinned { collapse() } else { store.respond(item, "dismiss") } } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(pinned ? L("카드 접기 (다시 펼쳐 답할 수 있어요)", "Collapse (open it again to answer)")
+                      : item.kind == "permission" ? L("닫기 — 터미널에서 답해요", "Dismiss — answer in the terminal") : L("닫기", "Dismiss"))
+                .disabled(busy || (!pinned && !item.can_answer))
             }
             if !item.project.isEmpty || waiting > 1 {
                 HStack {
@@ -490,14 +543,16 @@ struct PendingCard: View {
                 }
                 .disabled(busy)
             } else {
-                HStack {
-                    Spacer()
-                    Button(L("창으로 이동", "Open window")) { store.respond(item, "click") }.disabled(busy)
-                }
+                Text(L("이 요청은 창에서 답해요 — 위의 창 아이콘을 누르세요.", "Answer this one in its window — use the window icon above."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+    }
+
+    private var answerable: Bool {
+        !item.can_answer || ["allow", "deny", "reply"].contains(where: item.actions.contains)
     }
 
     private func send() {
@@ -512,6 +567,66 @@ struct PendingCard: View {
         if seconds < 60 { return L("방금", "just now") }
         if seconds < 3600 { return L("\(seconds / 60)분 전", "\(seconds / 60)m ago") }
         return L("\(seconds / 3600)시간 \(seconds % 3600 / 60)분 전", "\(seconds / 3600)h \(seconds % 3600 / 60)m ago")
+    }
+}
+
+/// 응답 시간이 지난 요청: 내용은 그대로 보여 주되 입력은 막고, 창으로 이동해 답하도록 빨간색으로 안내한다
+struct ExpiredCard: View {
+    @EnvironmentObject var store: Store
+    let agent: String
+    let item: ExpiredItem
+    var collapse: () -> Void = {}
+    @State private var showAll = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.title.isEmpty ? (item.kind == "stop" ? L("작업 완료", "Task complete") : L("승인 요청", "Permission request")) : item.title)
+                    .font(.subheadline.bold()).lineLimit(2)
+                Spacer()
+                PinButton(pinned: item.pinned) {
+                    if item.pinned { store.unpin(agent: agent, session: item.session) } else { store.pinExpired(agent: agent, session: item.session) }
+                }
+                WindowButton(enabled: !(item.target_bundle ?? "").isEmpty) { openApp(item.target_bundle) }
+                Button { if item.pinned { collapse() } else { store.clearExpired(agent: agent, session: item.session) } } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless).help(item.pinned ? L("카드 접기", "Collapse") : L("닫기", "Dismiss"))
+            }
+            if !item.project.isEmpty {
+                Text(item.project).font(.caption).foregroundStyle(.secondary)
+            }
+            if !item.body.isEmpty {
+                Text(item.body)
+                    .font(.system(.caption, design: .monospaced))
+                    .lineLimit(showAll ? nil : 3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
+                    .onTapGesture { showAll.toggle() }
+            }
+            if item.actions.contains("allow") || item.actions.contains("deny") {
+                HStack {
+                    Spacer()
+                    if item.actions.contains("deny") { Button(L("취소", "Deny")) {} }
+                    if item.actions.contains("allow") { Button(L("승인", "Approve")) {}.buttonStyle(.borderedProminent) }
+                }
+                .disabled(true)
+            } else if item.actions.contains("reply") {
+                HStack {
+                    TextField(L("다음 지시", "Next instruction"), text: .constant("")).textFieldStyle(.roundedBorder)
+                    Button(L("보내기", "Send")) {}
+                }
+                .disabled(true)
+            }
+            Label(L("응답 시간이 지났어요 — 창으로 이동해서 답하세요", "Response time ran out — open the window to answer"),
+                  systemImage: "clock.badge.exclamationmark")
+                .font(.caption.bold()).foregroundStyle(.red)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.5), lineWidth: 1))
     }
 }
 
@@ -532,13 +647,29 @@ struct Badge: View {
 /// 맨 앞 것(승인 대기 먼저, 오래된 것부터)만 보여주고 나머지는 그것이 처리되면 이어서 올라온다
 enum ChipEntry: Identifiable {
     case request(PendingItem, pinned: Bool, waiting: Int)
+    case expired(ExpiredItem)
     case idle(PinState)
 
     var id: String {
         switch self {
         case .request(let item, _, _): return item.session.flatMap { $0.isEmpty ? nil : "session:" + $0 } ?? item.id
+        case .expired(let item): return "session:" + item.session
+        case .idle(let pin): return "session:" + pin.session  // 요청이 오고 가도 같은 세션이면 선택이 유지된다
+        }
+    }
+
+    /// 접기(✕) 기억용: 내용이 바뀌면(새 요청) 다시 보인다
+    var contentKey: String {
+        switch self {
+        case .request(let item, _, _): return "request:" + item.id
+        case .expired(let item): return "expired:\(item.session):\(item.at)"
         case .idle(let pin): return pin.id
         }
+    }
+
+    var needsAttention: Bool {
+        if case .idle = self { return false }
+        return true
     }
 }
 
@@ -556,6 +687,9 @@ struct PendingChip: View {
                 let approval = item.kind == "permission"
                 let title = item.title.isEmpty ? (approval ? L("승인 요청", "Permission request") : L("작업 완료", "Task complete")) : item.title
                 return (approval ? "?" : "!", approval ? .orange : .blue, pinned, item.project.isEmpty ? title : "\(title) · \(item.project)")
+            case .expired(let item):
+                let suffix = L(" · 응답 시간 초과", " · response time ran out")
+                return (item.kind == "permission" ? "?" : "!", .red, item.pinned, (item.project.isEmpty ? item.title : "\(item.title) · \(item.project)") + suffix)
             case .idle(let pin):
                 // 알림·요청은 끝났지만 세션이 아직 기다리는 상태면 ?/! 를 유지한다
                 switch pin.status {
@@ -616,14 +750,7 @@ struct PinnedCard: View {
     @EnvironmentObject var store: Store
     let agent: String
     let pin: PinState
-    @State private var reply = ""
-
-    private func send() {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        store.send(agent: agent, session: pin.session, text: text)
-        reply = ""
-    }
+    var close: () -> Void = {}  // 카드만 닫는다 (고정은 그대로)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -631,35 +758,18 @@ struct PinnedCard: View {
                 Text(pin.project.isEmpty ? L("고정한 세션", "Pinned session") : pin.project).font(.subheadline.bold())
                 Spacer()
                 PinButton(pinned: true) { store.unpin(agent: agent, session: pin.session) }
+                WindowButton(enabled: !(pin.target_bundle ?? "").isEmpty) { openApp(pin.target_bundle) }
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless).help(L("카드 닫기 (고정은 유지)", "Close card (stays pinned)"))
             }
             Text(pin.status == "stop"
-                 ? (pin.can_send == true
-                    ? L("작업을 마치고 다음 지시를 기다려요. 여기서 보내면 그 터미널에 입력돼요.",
-                        "Finished and waiting for your next message. Sending here types it into that terminal.")
-                    : L("작업을 마치고 다음 지시를 기다려요. 이 터미널에는 보낼 수 없어 터미널에서 입력하세요.",
-                        "Finished and waiting for your next message. Type it in the terminal; it can't be sent from here."))
+                 ? L("작업을 마치고 다음 지시를 기다려요. 창으로 이동해서 입력하세요.", "Finished and waiting for your next message. Open the window to type it.")
                  : pin.status == "permission"
                  ? L("터미널에서 승인을 기다려요.", "Waiting for approval in the terminal.")
                  : L("진행 중이에요.", "Working."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if pin.status == "stop" && pin.can_send == true {
-                HStack {
-                    TextField(L("다음 지시", "Next instruction"), text: $reply).textFieldStyle(.roundedBorder).onSubmit(send)
-                    Button(L("보내기", "Send"), action: send)
-                        .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .disabled(store.busy.contains(pin.session))
-            }
-            if let bundle = pin.target_bundle, !bundle.isEmpty {
-                HStack {
-                    Spacer()
-                    Button(L("창으로 이동", "Open window")) {
-                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
-                            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                        }
-                    }
-                }
-            }
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
@@ -670,6 +780,7 @@ struct PinnedCard: View {
 struct AgentSection: View {
     let agent: AgentState
     @State private var selectedID: String?
+    @State private var hidden = Set<String>()
 
     private var entries: [ChipEntry] {
         let byAge = agent.pending.sorted { ($0.created ?? 0) < ($1.created ?? 0) }
@@ -683,11 +794,15 @@ struct AgentSection: View {
             groups[key(item), default: []].append(item)
         }
         let pins = agent.pins ?? []
+        let expired = agent.expired ?? []
         var result: [ChipEntry] = []
         var used = Set<String>()
         for pin in pins {
             if let group = groups[pin.session], let first = group.first {
                 result.append(.request(first, pinned: true, waiting: group.count))
+                used.insert(pin.session)
+            } else if let late = expired.first(where: { $0.session == pin.session }) {
+                result.append(.expired(late))
                 used.insert(pin.session)
             } else {
                 result.append(.idle(pin))
@@ -697,14 +812,23 @@ struct AgentSection: View {
             let group = groups[name] ?? []
             if let first = group.first { result.append(.request(first, pinned: false, waiting: group.count)) }
         }
+        for late in expired where !used.contains(late.session) && groups[late.session] == nil {
+            result.append(.expired(late))
+        }
         return result
     }
 
-    /// 고른 것이 사라지면 맨 앞 대기 요청을 보여준다 (고정만 된 세션은 눌렀을 때만 보인다)
+    /// 고른 것이 사라지면 맨 앞 대기(또는 시간 초과) 요청을 보여준다 (고정만 된 세션은 눌렀을 때만 보인다).
+    /// ✕로 접은 카드는 아이콘을 다시 누를 때까지 보이지 않는다
     private var current: ChipEntry? {
-        let all = entries
+        let all = entries.filter { !hidden.contains($0.contentKey) }
         if let chosen = all.first(where: { $0.id == selectedID }) { return chosen }
-        return all.first { if case .request = $0 { return true } else { return false } }
+        return all.first { $0.needsAttention }
+    }
+
+    private func collapse(_ entry: ChipEntry) {
+        hidden.insert(entry.contentKey)
+        if selectedID == entry.id { selectedID = nil }
     }
 
     var body: some View {
@@ -716,8 +840,9 @@ struct AgentSection: View {
                     HStack(spacing: 5) {
                         ForEach(entries) { entry in
                             PendingChip(entry: entry, selected: entry.id == shown) {
-                                // 고정 세션 카드는 다시 누르면 닫는다
-                                if case .idle = entry, selectedID == entry.id { selectedID = nil } else { selectedID = entry.id }
+                                // 고정 세션 카드는 다시 누르면 닫는다. 접어 둔 카드는 누르면 다시 펼친다
+                                if hidden.remove(entry.contentKey) != nil { selectedID = entry.id }
+                                else if case .idle = entry, selectedID == entry.id { selectedID = nil } else { selectedID = entry.id }
                             }
                         }
                         ForEach(agent.starting ?? []) { start in
@@ -741,9 +866,16 @@ struct AgentSection: View {
             ForEach(agent.usage, id: \.self) { UsageRowView(row: $0) }
             switch current {
             case .request(let item, _, let waiting)?:
-                PendingCard(agent: agent.id, item: item, waiting: waiting).id(item.id)  // 바뀌면 입력 중이던 답장·펼침 상태를 비운다
+                let entry = current!
+                PendingCard(agent: agent.id, item: item, waiting: waiting, keepShown: { selectedID = entry.id },
+                            collapse: { collapse(entry) })
+                    .id(item.id)
+            case .expired(let item)?:
+                let entry = current!
+                ExpiredCard(agent: agent.id, item: item, collapse: { collapse(entry) })
+                    .id(entry.contentKey)  // 바뀌면 입력 중이던 답장·펼침 상태를 비운다
             case .idle(let pin)?:
-                PinnedCard(agent: agent.id, pin: pin)
+                PinnedCard(agent: agent.id, pin: pin, close: { selectedID = nil })
             case nil:
                 EmptyView()
             }
@@ -939,13 +1071,22 @@ struct SettingsView: View {
     }
 }
 
+/// 스크롤 안 내용의 실제 높이 (메뉴 창 높이를 정하는 데 쓴다)
+struct ContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct ContentView: View {
     @EnvironmentObject var store: Store
     @State var showSettings = false
+    @State private var contentHeight: CGFloat?
+    private var maxHeight: CGFloat { CGFloat(store.intSetting("app.max_height", 620)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
+                Image(nsImage: appIconImage).resizable().frame(width: 22, height: 22)
                 Text("MacAgency").font(.title3.bold())
                 Spacer()
                 Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }
@@ -966,6 +1107,7 @@ struct ContentView: View {
             }
             Divider()
             ScrollView {
+                Group {
                 if showSettings {
                     SettingsView().padding(.horizontal, 12)
                 } else {
@@ -982,10 +1124,18 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 12)
                 }
+                }
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+                })
             }
-            .frame(maxHeight: CGFloat(store.intSetting("app.max_height", 620)))
+            // 메뉴 막대 창은 ScrollView의 maxHeight를 따르지 않고 내용에 맞춰 커지기도 해서, 높이를 직접 정한다:
+            // 내용 높이와 최대 높이 중 작은 값. 처음 재기 전에는 최대 높이.
+            .frame(height: min(contentHeight ?? maxHeight, maxHeight))
+            .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
         }
         .frame(width: CGFloat(store.intSetting("app.width", 380)))
+        .onChange(of: showSettings) { _ in contentHeight = nil }  // 화면이 바뀌면 다시 잰다
         .onAppear { store.menuOpened() }
         .onDisappear { store.menuClosed() }
     }
@@ -1126,6 +1276,13 @@ func robotTemplateImage(size: CGFloat = 22) -> NSImage {
 }
 
 let menuBarRobot = robotTemplateImage()
+
+/// 메뉴 머리의 앱 아이콘 (앱 아이콘과 같은 그림)
+let appIconImage: NSImage = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in
+    guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+    drawRobotIcon(ctx, size: 64)
+    return true
+}
 
 /// --icon <폴더.iconset>: 앱 아이콘(로봇)을 iconset 크기별 PNG로 저장하고 끝낸다 (app/build.sh가 icns로 묶는다)
 func makeIconIfRequested() {

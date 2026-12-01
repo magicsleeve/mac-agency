@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """macAgency 설치기.
 
+  install.py setup     [--agent A|all] [--dry-run] [--statusline]   빌드부터 점검까지 한 번에
   install.py install   [--agent A|all] [--dry-run] [--replace-claudebar] [--hook agent/module]
   install.py uninstall [--agent A|all] [--dry-run]
   install.py status
@@ -32,6 +33,9 @@ sys.path.insert(0, str(ROOT))
 from macagency import __version__, hooks, manifest, notifier, protocol, versions  # noqa: E402
 
 HOOK = str((ROOT / "bin/macagency-hook").resolve())
+MCP = str((ROOT / "bin/macagency-mcp").resolve())
+MCP_NAME = "macagency"
+MCP_AGENTS = ("claude", "codex", "copilot")  # 상태 훅이 있어 세션을 찾을 수 있는 에이전트 (pin_session)
 MARKER = "macagency-hook"  # 이 문자열이 든 명령은 macAgency 훅으로 보고 교체·제거한다
 CLAUDEBAR = "claudebar/permission_hook.py"
 SECTION = {"grouped": "hooks", "flat": "hooks", "named": "macagency-notifications"}
@@ -166,6 +170,57 @@ def config_path(module) -> Path:
     return Path(os.path.expanduser(module.CONFIG_PATH))
 
 
+# ---------------------------------------------------------------- MCP 서버 등록
+
+def _mcp_cli(agent: str, binary: str, action: str) -> List[str]:
+    """에이전트 자체 CLI로 MCP 설정을 바꾼다 (설정 파일 형식을 직접 다루지 않는다). Claude는 사용자 범위."""
+    scope = ["--scope", "user"] if agent == "claude" else []
+    if action == "add":
+        return [binary, "mcp", "add"] + scope + [MCP_NAME, "--", MCP, "--agent", agent]
+    if action == "remove":
+        return [binary, "mcp", "remove"] + scope + [MCP_NAME]
+    return [binary, "mcp", "get", MCP_NAME]
+
+
+def _mcp_run(args: List[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)
+
+
+def register_mcp(agent: str, binary: Optional[str], dry_run: bool) -> str:
+    """pin_session MCP 서버를 등록한다. 이미 같은 명령으로 등록돼 있으면 unchanged."""
+    if agent not in MCP_AGENTS or not binary:
+        return "skipped"
+    try:
+        current = _mcp_run(_mcp_cli(agent, binary, "get"))
+        if current.returncode == 0 and MCP in current.stdout:
+            return "unchanged"
+        if dry_run:
+            return "would-register"
+        if current.returncode == 0:  # 같은 이름이 다른 경로로 등록돼 있다 (저장소를 옮김)
+            _mcp_run(_mcp_cli(agent, binary, "remove"))
+        added = _mcp_run(_mcp_cli(agent, binary, "add"))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "failed: %s" % error
+    if added.returncode != 0:
+        return "failed: %s" % _tail(added.stderr or added.stdout, 3)
+    return "registered"
+
+
+def unregister_mcp(agent: str, binary: Optional[str], dry_run: bool) -> str:
+    if agent not in MCP_AGENTS or not binary:
+        return "skipped"
+    try:
+        current = _mcp_run(_mcp_cli(agent, binary, "get"))
+        if current.returncode != 0 or MCP not in current.stdout:
+            return "absent"  # 등록돼 있지 않거나 사용자가 같은 이름으로 다른 서버를 등록함: 건드리지 않는다
+        if dry_run:
+            return "would-remove"
+        removed = _mcp_run(_mcp_cli(agent, binary, "remove"))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "failed: %s" % error
+    return "removed" if removed.returncode == 0 else "failed: %s" % _tail(removed.stderr or removed.stdout, 3)
+
+
 # ---------------------------------------------------------------- 명령
 
 def install_agent(agent: str, dry_run: bool, replace_claudebar: bool, hook: Optional[str]) -> Dict[str, Any]:
@@ -205,8 +260,13 @@ def install_agent(agent: str, dry_run: bool, replace_claudebar: bool, hook: Opti
             "fingerprint": info["fingerprint"], "installed_at": datetime.datetime.now().isoformat(timespec="seconds"),
         }
         manifest.save(record)
+    mcp_status = register_mcp(agent, info["binary"], dry_run)
+    if not dry_run and agent in record["agents"]:
+        record["agents"][agent]["mcp"] = mcp_status
+        manifest.save(record)
     return {"agent": agent, "status": status, "path": str(path), "hook": module.NAME, "version": info["version"],
-            "verified": module.VERIFIED, "events": sorted(hooks.installed_events(module)), "removed": removed}
+            "verified": module.VERIFIED, "events": sorted(hooks.installed_events(module)), "removed": removed,
+            "mcp": mcp_status}
 
 
 def uninstall_agent(agent: str, dry_run: bool) -> Dict[str, Any]:
@@ -223,10 +283,13 @@ def uninstall_agent(agent: str, dry_run: bool) -> Dict[str, Any]:
         if updated == {"version": 1} and path.name == "macagency.json":
             updated = {}
         results.append({"path": str(path), "status": write_json(path, updated, dry_run) if path.exists() else "absent"})
+    # 설치할 때 기록한 실행 파일로 MCP 등록을 지운다 (설치 기록이 없으면 건드리지 않는다)
+    entry = record["agents"].get(agent) or {}
+    mcp_status = unregister_mcp(agent, entry.get("binary"), dry_run)
     if not dry_run and agent in record["agents"]:
         del record["agents"][agent]
         manifest.save(record)
-    return {"agent": agent, "results": results}
+    return {"agent": agent, "results": results, "mcp": mcp_status}
 
 
 def doctor() -> List[Dict[str, str]]:
@@ -426,12 +489,137 @@ def statusline(operation: str, dry_run: bool) -> Dict[str, str]:
     return {"operation": operation, "status": write_json(path, updated, dry_run), "path": str(path)}
 
 
+# ---------------------------------------------------------------- 한 번에 설치 (setup)
+
+MCP_TEXT = {"registered": "등록함", "unchanged": "이미 등록됨", "would-register": "등록 예정"}
+STATUS_TEXT = {"written": "설치함", "unchanged": "이미 설치됨", "would-write": "설치 예정", "installed": "설치하고 실행함",
+               "restarted": "다시 시작함"}
+
+
+def developer_tools() -> bool:
+    """Command Line Tools(swiftc 등)가 있는지. 없으면 앱을 빌드할 수 없다."""
+    try:
+        selected = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, check=False)
+        swiftc = subprocess.run(["/usr/bin/xcrun", "--find", "swiftc"], capture_output=True, text=True, check=False)
+    except OSError:
+        return False
+    return selected.returncode == 0 and swiftc.returncode == 0
+
+
+def _run(args: List[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=str(ROOT), capture_output=True, text=True, check=False)
+
+
+def _tail(text: str, count: int = 20) -> str:
+    return "\n".join(text.strip().splitlines()[-count:])
+
+
+def setup(agents, dry_run: bool, with_statusline: bool, emit=print) -> bool:
+    """개발 도구 확인 → 빌드 → 테스트 → 훅 설치 → 메뉴 막대 앱 → (Claude 사용량) → 점검.
+
+    빌드·테스트가 실패하면 그 자리에서 멈춘다. 사용자 판단이 필요한 충돌(claudebar, 다른 상태표시줄)은
+    덮어쓰지 않고 실패로 알린다. 모두 성공하면 True.
+    """
+    def step(mark: str, subject: str, message: str) -> None:
+        emit("%s %-10s %s" % (mark, subject, message))
+
+    if not developer_tools():
+        if not dry_run:
+            subprocess.run(["/usr/bin/xcode-select", "--install"], capture_output=True, check=False)  # 설치 창을 띄운다
+        step("✗", "개발 도구", "Command Line Tools가 없습니다. 설치 창에서 [설치]를 누르고, 끝나면 다시 실행하세요 "
+                           "(창이 안 뜨면: xcode-select --install)")
+        return False
+    step("✓", "개발 도구", "Command Line Tools")
+
+    if dry_run:
+        step("·", "빌드", "app/build.sh, notifier/build.sh — 미리보기라 건너뜀")
+        step("·", "테스트", "미리보기라 건너뜀")
+    else:
+        # 순서를 지킨다: 알림 앱이 메뉴 막대 앱의 아이콘을 가져다 쓴다.
+        # app/build.sh는 앱이 이미 설치돼 있으면 새 빌드로 다시 시작한다(업데이트).
+        for script in ("app/build.sh", "notifier/build.sh"):
+            result = _run([str(ROOT / script)])
+            if result.returncode != 0:
+                step("✗", "빌드", "%s 실패\n%s" % (script, _tail(result.stdout + result.stderr)))
+                return False
+            step("✓", "빌드", script)
+        result = _run([sys.executable, "-m", "unittest", "-q"])
+        if result.returncode != 0:
+            step("✗", "테스트", "실패\n%s" % _tail(result.stdout + result.stderr))
+            return False
+        step("✓", "테스트", "통과")
+
+    ok = True
+    found = False
+    for agent in agents:
+        try:
+            result = install_agent(agent, dry_run, False, None)
+        except ConfigurationError as error:
+            ok = False
+            step("✗", agent, str(error))
+            continue
+        status = result["status"]
+        if status == "not-found":
+            step("·", agent, "설치돼 있지 않아 건너뜀")
+            continue
+        found = True
+        if status in ("refused", "unsupported-version"):
+            ok = False
+            step("✗", agent, result["message"])
+            continue
+        step("✓", agent, "%s, 변환기 %s — %s" % (result["version"], result["hook"], STATUS_TEXT.get(status, status)))
+        mcp_status = result.get("mcp", "skipped")
+        if mcp_status.startswith("failed"):
+            step("⚠", agent, "MCP 서버(세션 고정) 등록 실패 — %s" % mcp_status[len("failed: "):])
+        elif mcp_status != "skipped":
+            step("✓", agent, "MCP 서버(세션 고정) — %s" % MCP_TEXT.get(mcp_status, mcp_status))
+    if not found:
+        ok = False
+        step("✗", "에이전트", "지원하는 에이전트를 찾지 못했습니다 (Claude Code, Codex CLI, Copilot CLI, Antigravity CLI)")
+
+    if dry_run and not (APP / "Contents/MacOS/MacAgency").exists():
+        step("·", "메뉴 막대", "빌드 후 ~/Applications에 설치 예정")
+    else:
+        try:
+            status = app("install", dry_run)["status"]
+            step("✓", "메뉴 막대", STATUS_TEXT.get(status, status))
+        except (ConfigurationError, subprocess.CalledProcessError) as error:
+            ok = False
+            step("✗", "메뉴 막대", str(error))
+
+    if with_statusline:
+        try:
+            status = statusline("install", dry_run)["status"]
+            step("✓", "Claude 사용량", "상태표시줄 " + STATUS_TEXT.get(status, status))
+        except ConfigurationError as error:
+            ok = False
+            step("✗", "Claude 사용량", str(error))
+    else:
+        step("·", "Claude 사용량", "건너뜀 (--statusline으로 켤 수 있음)")
+
+    if not dry_run:
+        marks = {"ok": "✓", "info": "·", "warn": "⚠", "error": "✗"}
+        for check in doctor():
+            if check["level"] in ("warn", "error"):
+                step(marks[check["level"]], check["subject"], check["message"])
+            ok = ok and check["level"] != "error"
+        if ok:
+            emit("")
+            emit("끝났습니다. 첫 알림이 뜨면 AgentNotifier 알림을 허용하고, 시스템 설정 → 알림 → AgentNotifier에서")
+            emit("스타일을 '알림'으로 바꾸세요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용됩니다.")
+    return ok
+
+
 # ---------------------------------------------------------------- CLI
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="operation", required=True)
+    p_setup = sub.add_parser("setup")
+    p_setup.add_argument("--agent", choices=hooks.AGENTS + ("all",), default="all")
+    p_setup.add_argument("--dry-run", action="store_true")
+    p_setup.add_argument("--statusline", action="store_true", help="Claude 사용량을 상태표시줄로 기록")
     p_install = sub.add_parser("install")
     p_install.add_argument("--agent", choices=hooks.AGENTS + ("all",), default="all")
     p_install.add_argument("--dry-run", action="store_true")
@@ -449,6 +637,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p_extra.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     agents = hooks.AGENTS if getattr(args, "agent", "all") == "all" else (args.agent,)
+    if args.operation == "setup":
+        return 0 if setup(agents, args.dry_run, args.statusline) else 1
     try:
         if args.operation == "install":
             if args.hook and args.agent == "all":

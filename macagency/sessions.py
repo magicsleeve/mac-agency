@@ -15,7 +15,8 @@ import hashlib
 import json
 import os
 import time
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from macagency import paths
 from macagency.model import Request, Result
@@ -50,7 +51,12 @@ def status_after(request: Request, result: Result) -> str:
     return "working"
 
 
-def record(request: Request, status: str) -> None:
+def record(request: Request, status: str, expired: bool = False) -> None:
+    """요청이 끝난 뒤의 세션 상태를 남긴다.
+
+    expired: 응답을 기다리다 시간이 지났다. 세션이 아직 기다리면(permission·stop) 그 요청을 남겨 두어, 메뉴가
+    입력을 막고 "시간 초과"를 보여 준다. 세션이 다음으로 넘어가면(상태 훅이 기록을 새로 쓰면) 사라진다.
+    """
     if not request.session:
         return
     transcript = _transcript(request)
@@ -58,11 +64,17 @@ def record(request: Request, status: str) -> None:
         offset = os.path.getsize(transcript) if transcript else None
     except OSError:
         offset = None
-    from macagency.apps import terminal_address
+    from macagency.apps import agent_pid
 
+    previous = _read(request.agent, request.session)
     data = {"schema": SCHEMA, "agent": request.agent, "session": request.session, "status": status,
             "updated": time.time(), "transcript": transcript, "offset": offset,
-            "address": terminal_address() or _read(request.agent, request.session).get("address") or {}}
+            "agent_pid": agent_pid() or previous.get("agent_pid")}
+    if expired and status in ("permission", "stop"):
+        data["expired"] = {"kind": request.kind, "title": request.subtitle or request.title, "body": request.body,
+                           "actions": list(request.actions), "cwd": request.cwd,
+                           "project": Path(request.cwd).name if request.cwd else "",
+                           "target_bundle": request.target_bundle, "at": time.time()}
     try:
         atomic_write(_path(request.agent, request.session), json.dumps(data, ensure_ascii=False) + "\n")
     except OSError:
@@ -77,14 +89,11 @@ def _read(agent: str, session: str) -> Dict[str, Any]:
     return data if isinstance(data, dict) and data.get("schema") == SCHEMA else {}
 
 
-def address(agent: str, session: str) -> Dict[str, Any]:
-    """send.py가 쓰는 전달 주소 (없으면 빈 dict)."""
-    value = _read(agent, session).get("address")
-    return value if isinstance(value, dict) else {}
+def set_status(agent: str, session: str, status: str, process: Optional[int] = None) -> None:
+    """상태 이벤트 훅(사용자 지시·도구 실행 끝·세션 종료)이 부른다. ended면 기록과 고정을 지운다.
 
-
-def set_status(agent: str, session: str, status: str, address: Optional[Dict[str, Any]] = None) -> None:
-    """상태 이벤트 훅(사용자 지시·도구 실행 끝·세션 종료)이 부른다. ended면 기록과 고정을 지운다."""
+    process: 에이전트 PID (apps.agent_pid). 훅만 넘긴다. 다른 프로세스가 부를 때는 이전 값을 유지한다.
+    """
     if not session:
         return
     path = _path(agent, session)
@@ -99,11 +108,74 @@ def set_status(agent: str, session: str, status: str, address: Optional[Dict[str
         return
     previous = _read(agent, session)
     data = {"schema": SCHEMA, "agent": agent, "session": session, "status": status, "updated": time.time(),
-            "transcript": None, "offset": None, "address": address or previous.get("address") or {}}
+            "transcript": None, "offset": None,
+            "agent_pid": process or previous.get("agent_pid")}
     try:
         atomic_write(path, json.dumps(data, ensure_ascii=False) + "\n")
     except OSError:
         pass
+
+
+def expired_requests(agent: str) -> List[Dict[str, Any]]:
+    """시간이 지나 끝난 요청 중 세션이 아직 그대로 기다리는 것 (menu-state). 에이전트가 종료됐으면 뺀다."""
+    from macagency.pending import _process_alive
+
+    result = []
+    try:
+        files = list((paths.state_home() / "sessions").glob("%s-*.json" % agent))
+    except OSError:
+        return result
+    for path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not (isinstance(data, dict) and data.get("schema") == SCHEMA and isinstance(data.get("expired"), dict)):
+            continue
+        if data.get("status") not in ("permission", "stop") or time.time() - (data.get("updated") or 0) > KEEP_SECONDS:
+            continue
+        if data.get("agent_pid") and not _process_alive(data["agent_pid"]):
+            continue
+        result.append(dict(data["expired"], session=data["session"]))
+    return sorted(result, key=lambda item: item.get("at") or 0)
+
+
+def clear_expired(agent: str, session: str) -> bool:
+    """메뉴의 ✕: 시간 초과 표시만 지운다 (세션 상태는 그대로)."""
+    data = _read(agent, session)
+    if "expired" not in data:
+        return False
+    del data["expired"]
+    try:
+        atomic_write(_path(agent, session), json.dumps(data, ensure_ascii=False) + "\n")
+    except OSError:
+        return False
+    return True
+
+
+def current_or(agent: str, session: str, default: str) -> str:
+    """기록된 상태, 없으면 default."""
+    status = _read(agent, session).get("status")
+    return status if isinstance(status, str) and status else default
+
+
+def find_by_process(agent: str, process: int) -> Optional[str]:
+    """그 에이전트 프로세스에서 가장 최근에 기록된 세션 ID. /clear 등으로 같은 프로세스에서 세션이 바뀌면 새 세션이 나온다."""
+    best = None
+    try:
+        paths_ = list((paths.state_home() / "sessions").glob("%s-*.json" % agent))
+    except OSError:
+        return None
+    for path in paths_:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(data, dict) and data.get("schema") == SCHEMA and data.get("agent") == agent
+                and data.get("agent_pid") == process and data.get("session")):
+            if best is None or (data.get("updated") or 0) > (best.get("updated") or 0):
+                best = data
+    return best["session"] if best else None
 
 
 def current(agent: str, session: str) -> str:

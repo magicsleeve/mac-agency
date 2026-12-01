@@ -165,5 +165,102 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("bootstrap", commands)
 
 
+    # ------------------------------------------------------------ setup
+
+    def run_setup(self, *, tools=True, build_code=0, dry_run=False, statusline=False):
+        lines = []
+        done = install.subprocess.CompletedProcess([], build_code, stdout="build output", stderr="")
+        with patch.object(install, "developer_tools", return_value=tools), \
+                patch.object(install.subprocess, "run") as run, \
+                patch.object(install, "_run", return_value=done) as build, \
+                patch.object(install, "app", return_value={"status": "installed"}) as app, \
+                patch.object(install, "doctor", return_value=[]), \
+                patch.object(install, "register_mcp", return_value="registered"), \
+                patch.object(install, "APP", Path(self.home.name) / "MacAgency.app"), \
+                patch("macagency.versions.detect", fake_detect("0.172.0")):
+            ok = install.setup(("codex",), dry_run, statusline, emit=lines.append)
+        return ok, "\n".join(lines), run, build, app
+
+    def test_setup_without_developer_tools_opens_installer_and_stops(self):
+        ok, out, run, build, app = self.run_setup(tools=False)
+        self.assertFalse(ok)
+        self.assertIn("Command Line Tools", out)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/xcode-select", "--install"])
+        build.assert_not_called()
+        app.assert_not_called()
+        self.assertFalse(self.settings(".codex/hooks.json").exists())
+
+    def test_setup_stops_when_build_fails(self):
+        ok, out, _, build, app = self.run_setup(build_code=1)
+        self.assertFalse(ok)
+        self.assertIn("app/build.sh 실패", out)
+        self.assertIn("build output", out)
+        self.assertEqual(build.call_count, 1)
+        app.assert_not_called()
+        self.assertFalse(self.settings(".codex/hooks.json").exists())
+
+    def test_setup_builds_tests_and_installs(self):
+        ok, out, _, build, app = self.run_setup()
+        self.assertTrue(ok, out)
+        scripts = [call.args[0][0] for call in build.call_args_list]
+        self.assertTrue(scripts[0].endswith("app/build.sh") and scripts[1].endswith("notifier/build.sh"))
+        self.assertEqual(build.call_args_list[2].args[0][1:], ["-m", "unittest", "-q"])
+        self.assertTrue(install.installed_commands(self.read(".codex/hooks.json"), "grouped"))
+        app.assert_called_once_with("install", False)
+        self.assertIn("AgentNotifier", out)
+        self.assertFalse(self.settings(".claude/settings.json").exists())  # --statusline 없이는 건드리지 않는다
+
+    def test_setup_dry_run_builds_and_writes_nothing(self):
+        ok, out, run, build, app = self.run_setup(dry_run=True, statusline=True)
+        self.assertTrue(ok, out)
+        build.assert_not_called()
+        run.assert_not_called()
+        app.assert_not_called()  # 아직 빌드되지 않은 앱
+        self.assertFalse(self.settings(".codex/hooks.json").exists())
+        self.assertFalse(self.settings(".claude/settings.json").exists())
+        self.assertEqual(manifest.load()["agents"], {})
+
+    def test_setup_reports_existing_statusline_without_overwriting(self):
+        self.write(".claude/settings.json", {"statusLine": {"type": "command", "command": "my-line"}})
+        ok, out, *_ = self.run_setup(statusline=True)
+        self.assertFalse(ok)
+        self.assertIn("이미 다른 상태표시줄", out)
+        self.assertEqual(self.read(".claude/settings.json")["statusLine"]["command"], "my-line")
+
+
+    # ------------------------------------------------------------ MCP 등록
+
+    def test_install_registers_mcp_and_uninstall_removes_it(self):
+        calls = []
+
+        def fake(args, **_):
+            calls.append(args)
+            registered = any(c[2] == "add" for c in calls)
+            out = install.MCP if args[2] == "get" and registered else ""
+            return install.subprocess.CompletedProcess(args, 0 if (args[2] != "get" or registered) else 1, out, "")
+
+        with patch("macagency.versions.detect", fake_detect("0.172.0")), patch.object(install, "_mcp_run", side_effect=fake):
+            first = install.install_agent("codex", False, False, None)
+            again = install.install_agent("codex", False, False, None)
+            self.assertEqual((first["mcp"], again["mcp"]), ("registered", "unchanged"))
+            self.assertIn(["/usr/bin/true", "mcp", "add", "macagency", "--", install.MCP, "--agent", "codex"], calls)
+            self.assertEqual(manifest.load()["agents"]["codex"]["mcp"], "unchanged")
+            self.assertEqual(install.uninstall_agent("codex", False)["mcp"], "removed")
+            self.assertIn(["/usr/bin/true", "mcp", "remove", "macagency"], calls)
+
+    def test_mcp_uses_user_scope_for_claude_and_skips_antigravity(self):
+        self.assertEqual(install._mcp_cli("claude", "claude", "add")[:6], ["claude", "mcp", "add", "--scope", "user", "macagency"])
+        self.assertEqual(install.register_mcp("antigravity", "/usr/bin/true", False), "skipped")
+
+    def test_uninstall_leaves_foreign_mcp_server_alone(self):
+        manifest_record = manifest.load()
+        manifest_record["agents"]["codex"] = {"binary": "/usr/bin/true", "config": str(self.settings(".codex/hooks.json"))}
+        manifest.save(manifest_record)
+        done = install.subprocess.CompletedProcess([], 0, "command: someone-else", "")
+        with patch.object(install, "_mcp_run", return_value=done) as run:
+            self.assertEqual(install.uninstall_agent("codex", False)["mcp"], "absent")
+        self.assertNotIn("remove", [call.args[0][2] for call in run.call_args_list])
+
+
 if __name__ == "__main__":
     unittest.main()

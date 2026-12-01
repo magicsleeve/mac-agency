@@ -27,40 +27,39 @@ def guess_target_bundle() -> Optional[str]:
     return None
 
 
-def _agent_tty() -> Optional[str]:
-    """훅을 부른 에이전트가 붙어 있는 터미널(tty). 부모 프로세스를 거슬러 올라가며 찾는다."""
+# 에이전트와 훅·MCP 서버 사이에 끼는 프로세스: 셸, env, python 실행기. 이것들을 건너뛴 첫 조상이 에이전트다
+_PASS_THROUGH = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "env", "login"}
+
+
+def _passes_through(name: str) -> bool:
+    base = os.path.basename(name.strip()).lstrip("-")
+    return base in _PASS_THROUGH or base.startswith("python")
+
+
+def agent_pid() -> Optional[int]:
+    """이 프로세스(훅 또는 MCP 서버)를 실행한 에이전트 프로세스의 PID.
+
+    훅과 MCP 서버는 같은 에이전트 프로세스 아래에서 돈다. 훅이 세션 ID와 이 PID를 함께 기록해 두면,
+    세션 ID를 모르는 MCP 서버도 PID로 자기 세션을 찾을 수 있다(pins.pin_current).
+    """
+    if os.environ.get("MACAGENCY_FRONTMOST") is not None:  # 테스트: 실제 프로세스를 뒤지지 않는다
+        return None
     pid = os.getppid()
     for _ in range(6):
         try:
-            output = subprocess.run(["/bin/ps", "-o", "tty=,ppid=", "-p", str(pid)], capture_output=True, text=True,
-                                    check=False, timeout=2).stdout.split()
+            output = subprocess.run(["/bin/ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+                                    check=False, timeout=2).stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             return None
-        if len(output) != 2:
+        parent, _, name = output.partition(" ")
+        if not parent.isdigit() or not name:
             return None
-        tty, parent = output
-        if tty not in ("??", "-"):
-            return tty if tty.startswith("/dev/") else "/dev/" + tty
-        if not parent.isdigit() or int(parent) <= 1:
+        if not _passes_through(name):
+            return pid
+        if int(parent) <= 1:
             return None
         pid = int(parent)
     return None
-
-
-def terminal_address() -> dict:
-    """훅이 끝난 뒤에도 그 세션에 글을 보낼 수 있는 주소: herdr 터미널, 또는 터미널 앱 + tty."""
-    if os.environ.get("MACAGENCY_FRONTMOST") is not None:  # 테스트: 실제 프로세스를 뒤지지 않는다
-        return {}
-    address = {}
-    if os.environ.get("HC_TERMINAL_ID"):
-        address["herdr"] = os.environ["HC_TERMINAL_ID"]
-    tty = _agent_tty()
-    if tty:
-        address["tty"] = tty
-    bundle = guess_target_bundle()
-    if bundle:
-        address["bundle"] = bundle
-    return address
 
 
 def frontmost_bundle() -> Optional[str]:

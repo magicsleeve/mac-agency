@@ -5,9 +5,12 @@ schema 1:
    "agents": [{"id", "label", "installed": bool, "pending_count": int,
                "usage": [usage 행 (usage.py 참고)],
                "pending": [{"id", "kind", "title", "subtitle", "body", "actions", "created", "project",
-                            "can_answer": bool, "session", "pinned": bool}],
+                            "can_answer": bool, "session", "pinned": bool, "target_bundle"}],
                "pins": [{"session", "project", "cwd", "target_bundle", "status": "permission"|"stop"|"none",
-                         "pending_id"}]}],   (session·pinned·pins는 나중에 추가된 필드)
+                         "pending_id"}],
+               "expired": [{"session", "kind", "title", "body", "actions", "project", "cwd", "target_bundle",
+                            "at", "pinned"}]}],   (session·pinned·pins·expired는 나중에 추가된 필드)
+   expired: 응답 시간이 지나 끝난 요청 중 세션이 아직 기다리는 것. 메뉴는 입력을 막고 시간 초과를 표시한다.
    "language": "ko" | "en", "recent_folders": [경로],  (나중에 추가된 필드)
    에이전트마다 "can_launch": bool, "starting": [{"id", "project", "folder", "created"}] (+ 버튼, 나중에 추가)
    "settings": {"schema": 1, "values": {"<키>": 값}, "timeout_choices": [분]}}  (settings.py 참고, 나중에 추가된 필드)
@@ -36,6 +39,7 @@ def _pending_item(entry: Dict[str, Any]) -> Dict[str, Any]:
         "can_answer": known,
         "session": entry.get("session") or "",
         "pinned": False,
+        "target_bundle": entry.get("target_bundle"),
     }
 
 
@@ -51,6 +55,9 @@ def build() -> Dict[str, Any]:
         pinned_sessions = {p["session"] for p in pinned}
         for item in mine:
             item["pinned"] = bool(item["session"]) and item["session"] in pinned_sessions
+        waiting = {item["session"] for item in mine}
+        expired = [dict(e, pinned=e["session"] in pinned_sessions) for e in sessions.expired_requests(agent)
+                   if e["session"] not in waiting]
         if not (mine or pinned or agent in installed or versions.find_binary(agent)):
             continue
         agents.append({
@@ -61,6 +68,7 @@ def build() -> Dict[str, Any]:
             "usage": usage.for_agent(agent),
             "pending": mine,
             "pins": pinned,
+            "expired": expired,
             "can_launch": agent in launch.AGENTS,
             "starting": launch.starting(agent) if agent in launch.AGENTS else [],
         })

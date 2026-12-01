@@ -35,6 +35,8 @@ That's all. When the first notification shows up, click **Allow**.
 - **Token gauge.** Session and weekly usage for each agent, with time until reset, always one click away.
 - **Pin a session.** Pinned sessions stay in the menu bar: <code>?</code> waiting for approval, <code>!</code> waiting for you,
   <code>–</code> working. Glance and know who needs you.
+- **Just ask your agent to pin it.** Say "pin this session to the menu bar" and your agent does it
+  (Claude Code, Codex and Copilot).
 - **Start a new session with +.** Pick a folder, and a new terminal opens with your agent running.
 - **Quiet when you're watching.** Looking at the terminal already? Mac Agency stays out of your way.
 - **No keychain, no network.** Usage comes only from files your agents already write on your Mac.

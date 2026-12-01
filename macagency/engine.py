@@ -22,7 +22,7 @@ def _focused(request: Request) -> bool:
 
 
 def _log(request: Request, result: Result) -> Result:
-    sessions.record(request, sessions.status_after(request, result))
+    sessions.record(request, sessions.status_after(request, result), expired=result.outcome == "timeout")
     launch.remember_folder(request.cwd)  # + 버튼의 최근 폴더 목록
     record = {
         "agent": request.agent,
