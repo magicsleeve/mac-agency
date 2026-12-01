@@ -85,5 +85,20 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(state["timeout_choices"], list(settings.TIMEOUT_CHOICES))
 
 
+class ReturnDelayTests(unittest.TestCase):
+    def test_decimal_seconds(self):
+        with sandbox():
+            self.assertEqual(settings.load()["focus.return_delay_seconds"], 2.0)
+            self.assertEqual(settings.set_value("focus.return_delay_seconds", "1.5")["focus.return_delay_seconds"], 1.5)
+            self.assertEqual(settings.set_value("focus.return_delay_seconds", "0")["focus.return_delay_seconds"], 0.0)
+            for bad in ("-1", "31", "abc"):
+                with self.assertRaises(ValueError):
+                    settings.set_value("focus.return_delay_seconds", bad)
+            request = Request(kind="stop", agent="claude", title="t", body="b")
+            settings.set_value("focus.return_delay_seconds", "2.5")
+            settings.apply(request)
+            self.assertEqual(request.focus_delay, 2.5)
+
+
 if __name__ == "__main__":
     unittest.main()

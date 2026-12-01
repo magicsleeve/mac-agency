@@ -97,6 +97,15 @@ class UsageTests(unittest.TestCase):
             manifest.save({"agents": {"codex": {"hook": "codex/v9_9"}}})
             self.assertTrue(any("변환기 codex/v9_9가 없습니다" in w for w in health.warnings()))
 
+    def test_recovered_hook_error_is_not_shown(self):
+        with sandbox() as base:
+            error = {"agent": "claude", "outcome": "error", "reason": "hook-error", "time": "t1"}
+            ok = {"agent": "claude", "outcome": "allow", "reason": "", "time": "t2"}
+            write_json_lines(base / "hook.log", [error, ok])
+            self.assertEqual(health.warnings(), [])  # 오류 뒤에 정상 처리됨
+            write_json_lines(base / "hook.log", [error, ok, dict(error, time="t3")])
+            self.assertEqual(health.warnings(), ["claude: hook-error (t3)"])  # 다시 실패하면 보인다
+
 
 if __name__ == "__main__":
     unittest.main()

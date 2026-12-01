@@ -44,4 +44,18 @@ That's all. When the first notification shows up, click **Allow**.
 
 The robot in your menu bar (<img src="docs/images/menubar.png" width="16" alt="">) shows how many requests are waiting.
 
+## Good to know
+
+- **Back in the terminal, Mac Agency steps aside.** When you switch to the terminal app your agent runs in, its
+  notification is withdrawn and a waiting "Task complete" reply is handed back to the terminal. While a reply is
+  waiting, the agent can't take input typed in the terminal, so this keeps your terminal usable.
+  - It goes by which app is in front, not by tab or pane: another tab of the same terminal app counts as back.
+  - The app must stay in front for a moment (Settings → "Time back in the terminal", 2.0 s by default), so swiping
+    past a full-screen terminal doesn't count.
+  - Approval requests stay answerable either way; the terminal shows its own prompt at the same time.
+- **Replies from the menu are not quite typed messages.** Your agent receives them through its hook, as hook
+  feedback. Some safety checks treat that as weaker than a message you typed: for example, Claude Code's auto mode
+  may refuse a `git push` asked for in a menu reply. For sensitive requests (push, delete, deploy), type them in the
+  terminal.
+
 That's it. Happy lounging.

@@ -51,6 +51,8 @@ class Request:
     timeout: float = 1800.0
     # False: 알림 배너 없이 메뉴 막대 대기열에만 올린다 (사용자 설정. wire 프로토콜에는 없다)
     banner: bool = True
+    # 대상 앱이 이 시간(초) 동안 계속 맨 앞에 있어야 '돌아왔다'고 본다 (사용자 설정). 화면을 넘기며 스치는 전환을 무시한다
+    focus_delay: float = 0.0
     watch: Optional[Watch] = None
     target_bundle: Optional[str] = None
     log: Dict[str, Any] = field(default_factory=dict)

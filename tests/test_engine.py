@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from macagency import engine, pending
+from macagency import engine, pending, settings
 from macagency.model import Request, Watch
 from tests.helpers import TERMINAL, log_entries, sandbox
 
@@ -89,6 +89,29 @@ class EngineTests(unittest.TestCase):
             threading.Thread(target=focus_later, daemon=True).start()
             result = engine.ask(request(cancel_on_focus=True))
             self.assertEqual((result.outcome, result.reason), ("cancelled", "returned-to-app"))
+
+    def test_brief_focus_is_ignored(self):
+        # 전체 화면을 넘기며 터미널을 잠깐 스쳐 가는 것은 돌아온 것으로 보지 않는다
+        with sandbox(output="", delay="30"):
+            settings.set_value("focus.return_delay_seconds", "1.5")
+
+            def swipe_past():
+                time.sleep(0.5)
+                os.environ["MACAGENCY_FRONTMOST"] = TERMINAL
+                time.sleep(0.4)
+                os.environ["MACAGENCY_FRONTMOST"] = "com.other.app"
+            threading.Thread(target=swipe_past, daemon=True).start()
+            respond_when_pending("allow", delay=2.5)
+            result = engine.ask(request(cancel_on_focus=True))
+            self.assertEqual((result.outcome, result.source), ("allow", "menu"))
+
+    def test_return_needs_to_last_the_delay(self):
+        with sandbox(output="", delay="30", frontmost=TERMINAL):
+            settings.set_value("focus.return_delay_seconds", "0.8")
+            started = time.monotonic()
+            result = engine.ask(request(focus="skip"))
+            self.assertEqual(result.reason, "target-focused")
+            self.assertGreaterEqual(time.monotonic() - started, 0.8)
 
     def test_notify_only_does_not_wait(self):
         with sandbox(output="", delay="30"):

@@ -21,6 +21,35 @@ def _focused(request: Request) -> bool:
     return bool(request.target_bundle) and frontmost_bundle() == request.target_bundle
 
 
+class _Return:
+    """사용자가 대상 앱(터미널)으로 '돌아왔는지'. 맨 앞에 focus_delay초 동안 계속 있어야 돌아온 것으로 본다.
+
+    전체 화면 앱 사이를 트랙패드로 넘기면 지나가는 화면의 앱이 잠깐 맨 앞이 된다. 그런 스침은 무시한다.
+    """
+
+    def __init__(self, request: Request):
+        self.request = request
+        self.since: Optional[float] = None
+
+    def check(self) -> bool:
+        if not _focused(self.request):
+            self.since = None
+            return False
+        now = time.monotonic()
+        if self.since is None:
+            self.since = now
+        return now - self.since >= self.request.focus_delay
+
+    def settle(self) -> bool:
+        """지금 맨 앞이면 머무는지 끝까지 지켜본다 (최대 focus_delay초). 맨 앞이 아니면 바로 False."""
+        while True:
+            if self.check():
+                return True
+            if self.since is None:
+                return False
+            time.sleep(POLL_SECONDS)
+
+
 def _log(request: Request, result: Result) -> Result:
     sessions.record(request, sessions.status_after(request, result), expired=result.outcome == "timeout")
     launch.remember_folder(request.cwd)  # + 버튼의 최근 폴더 목록
@@ -60,7 +89,7 @@ def ask(request: Request) -> Result:
         request.target_bundle = guess_target_bundle()
     if request.banner and not notifier.available():
         return _log(request, Result("error", source="engine", reason="no-notifier"))
-    if request.focus == "skip" and _focused(request):
+    if request.focus == "skip" and _Return(request).settle():
         return _log(request, Result("skipped", source="focus", reason="target-focused"))
     if not request.wait:
         if not request.banner:
@@ -88,6 +117,7 @@ def ask(request: Request) -> Result:
 
 
 def _wait(process: Optional[subprocess.Popen], request: Request, pending: PendingRequest, watcher, deadline: float) -> Result:
+    returned = _Return(request)
     try:
         # 배너를 끈 경우(process 없음) 메뉴 응답·감시·포커스·시간 초과만으로 끝난다
         while process is None or process.poll() is None:
@@ -96,7 +126,7 @@ def _wait(process: Optional[subprocess.Popen], request: Request, pending: Pendin
             result = _check(pending, watcher)
             if result:
                 return result
-            if request.cancel_on_focus and _focused(request):
+            if request.cancel_on_focus and returned.check():
                 return Result("cancelled", source="focus", reason="returned-to-app")
             time.sleep(POLL_SECONDS)
         return notifier.parse(process.stdout.read() if process.stdout else "")

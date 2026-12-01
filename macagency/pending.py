@@ -97,7 +97,7 @@ def write_response(request_id: str, action: str, text: str = "") -> Path:
     if entry is None:
         raise ValueError("대기 중인 요청을 찾을 수 없습니다.")
     if entry.get("schema") != SCHEMA:
-        raise ValueError("이 요청은 다른 버전의 macAgency가 만들었습니다 (schema %r)." % entry.get("schema"))
+        raise ValueError("이 요청은 다른 버전의 MacAgency가 만들었습니다 (schema %r)." % entry.get("schema"))
     if action not in ALWAYS_ALLOWED and action not in entry.get("actions", []):
         raise ValueError("이 요청에서 쓸 수 없는 응답입니다: %s" % action)
     if action == "reply" and not text.strip():

@@ -55,8 +55,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     "binary_missing": {"ko": "{agent}: 실행 파일이 없어졌습니다", "en": "{agent}: executable is gone"},
     "agent_updated": {"ko": "{agent} 업데이트됨 (설치 기준 {version}) — install.py doctor",
                       "en": "{agent} was updated (installed for {version}) — run install.py doctor"},
-    "installed_by_other_version": {"ko": "macAgency {version} 기준으로 설치됨 — install.py install 다시 실행",
-                                   "en": "Installed by macAgency {version} — rerun install.py install"},
+    "installed_by_other_version": {"ko": "MacAgency {version} 기준으로 설치됨 — install.py install 다시 실행",
+                                   "en": "Installed by MacAgency {version} — rerun install.py install"},
     # 메뉴에서 답장 입력 창
     "dialog_prompt": {"ko": "다음 지시를 입력하세요", "en": "Enter the next instruction"},
     "cancel": {"ko": "취소", "en": "Cancel"},

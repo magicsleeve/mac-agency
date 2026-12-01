@@ -34,11 +34,11 @@ def warnings() -> List[str]:
             found.append(t("agent_updated", lang, agent=agent, version=info.get("agent_version")))
     if data.get("agents") and data.get("macagency") and data.get("macagency").split(".")[0] != __version__.split(".")[0]:
         found.append(t("installed_by_other_version", lang, version=data["macagency"]))
-    seen = set()
-    for entry in reversed(logs.tail(80)):
-        reason = entry.get("reason")
-        key = (entry.get("agent") or entry.get("hook"), reason)
-        if reason in ALERT_REASONS and key not in seen:
-            seen.add(key)
-            found.append("%s: %s (%s)" % (key[0] or "?", reason, entry.get("time", "")))
+    # 에이전트(또는 훅)별 마지막 기록이 오류일 때만 알린다. 오류 뒤에 정상 처리된 기록이 있으면 이미 회복된 것으로 본다
+    latest = {}
+    for entry in logs.tail(80):
+        latest[entry.get("agent") or entry.get("hook")] = entry
+    for name, entry in sorted(latest.items(), key=lambda item: str(item[0])):
+        if entry.get("reason") in ALERT_REASONS:
+            found.append("%s: %s (%s)" % (name or "?", entry["reason"], entry.get("time", "")))
     return found

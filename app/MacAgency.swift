@@ -26,12 +26,14 @@ struct MenuState: Decodable {
 enum SettingValue: Decodable, Equatable {
     case bool(Bool)
     case int(Int)
+    case double(Double)
     case string(String)
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if let value = try? container.decode(Bool.self) { self = .bool(value); return }
         if let value = try? container.decode(Int.self) { self = .int(value); return }
+        if let value = try? container.decode(Double.self) { self = .double(value); return }
         self = .string(try container.decode(String.self))
     }
 
@@ -39,7 +41,17 @@ enum SettingValue: Decodable, Equatable {
         switch self {
         case .bool(let value): return value ? "true" : "false"
         case .int(let value): return String(value)
+        case .double(let value): return String(value)
         case .string(let value): return value
+        }
+    }
+
+    /// 숫자 설정 값 (2.0처럼 정수로 읽힌 값도 포함)
+    var number: Double? {
+        switch self {
+        case .int(let value): return Double(value)
+        case .double(let value): return value
+        default: return nil
         }
     }
 }
@@ -918,6 +930,48 @@ struct TextSettingRow: View {
     }
 }
 
+/// 소수 설정 한 줄 (예: 2.0초). Enter나 [저장]으로 저장한다. 범위 밖이거나 숫자가 아니면 저장하지 않는다
+struct NumberSettingRow: View {
+    @EnvironmentObject var store: Store
+    let title: String
+    let key: String
+    let unit: String
+    let range: ClosedRange<Double>
+    @State private var draft = ""
+    @State private var loaded = false
+
+    private var saved: String {
+        String(format: "%.1f", store.settings[key]?.number ?? range.lowerBound)
+    }
+
+    private var parsed: Double? {
+        guard let value = Double(draft.trimmingCharacters(in: .whitespaces)), range.contains(value) else { return nil }
+        return value
+    }
+
+    var body: some View {
+        HStack {
+            Text(title).font(.callout)
+            Spacer()
+            TextField("", text: $draft)
+                .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 56)
+                .onSubmit(save)
+            Text(unit).font(.callout).foregroundStyle(.secondary)
+            if loaded && draft != saved {
+                Button(L("저장", "Save"), action: save).font(.caption).disabled(parsed == nil)
+            }
+        }
+        .onAppear { draft = saved; loaded = true }
+        .onChange(of: saved) { value in draft = value }
+    }
+
+    private func save() {
+        guard let value = parsed else { return }
+        store.setSetting(key, .double(value))
+        draft = String(format: "%.1f", value)
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var store: Store
 
@@ -1011,6 +1065,13 @@ struct SettingsView: View {
                     }
                 }
                 sizePicker(L("최대 높이", "Maximum height"), "app.max_height", fallback: [480, 620, 800, 1000]) { "\($0) pt" }
+                VStack(alignment: .leading, spacing: 1) {
+                    NumberSettingRow(title: L("터미널로 돌아왔다고 볼 시간", "Time back in the terminal"),
+                                     key: "focus.return_delay_seconds", unit: L("초", "s"), range: 0...30)
+                    Text(L("터미널이 이 시간 동안 계속 앞에 있어야 돌아온 것으로 봐요. 전체 화면을 넘기며 스쳐 가는 건 무시해요. 0이면 바로.",
+                           "The terminal must stay in front this long to count as returning. Swiping past it is ignored. 0 means immediately."))
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
 
                 header(L("승인 요청", "Permission requests"))
                 timeout("permission.timeout_minutes")
