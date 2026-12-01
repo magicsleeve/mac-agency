@@ -32,6 +32,8 @@ DEFAULTS: Dict[str, Any] = {
     "stop.queue_when_focused": False,
     # 터미널로 돌아왔다고 볼 시간(초): 그동안 계속 맨 앞에 있어야 한다. 0이면 바로
     "focus.return_delay_seconds": 2.0,
+    # Copilot 한도를 gh로 GitHub에서 가져온다 (네트워크). github_quota.py. gh가 없거나 로그인 안 돼 있으면 이번 달 횟수만
+    "usage.copilot_github": True,
 }
 DEFAULTS.update({"agents.%s.enabled" % agent: True for agent in hooks.REGISTRY})
 # 새 세션(+): 터미널을 여는 명령과 에이전트별 실행 명령. launch.py 참고

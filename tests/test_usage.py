@@ -8,7 +8,7 @@ from calendar import timegm
 from pathlib import Path
 from unittest.mock import patch
 
-from macagency import health, manifest, menu, pending, usage, versions
+from macagency import github_quota, health, manifest, menu, pending, settings, usage, versions
 from macagency.model import Request
 from tests.helpers import ROOT, sandbox
 
@@ -66,6 +66,41 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(row["value"], "이번 달 3.5회")
             self.assertEqual(row["resets_at"], timegm((2027, 1, 1, 0, 0, 0)))
 
+    def test_copilot_github_quota(self):
+        record = {"fetched_at": 100.0, "data": github_quota.parse({
+            "login": "me", "access_type_sku": "free_limited_copilot", "quota_reset_date_utc": "2027-01-01T00:00:00.000Z",
+            "quota_snapshots": {
+                "chat": {"entitlement": 200, "remaining": 199, "percent_remaining": 99.5, "unlimited": False},
+                "premium_interactions": {"entitlement": 0, "remaining": 0, "percent_remaining": 0, "unlimited": False},
+                "completions": {"entitlement": 2000, "remaining": 2000, "percent_remaining": 100, "unlimited": False}}})}
+        with sandbox():
+            with patch.object(github_quota, "cached", return_value=record) as cached:
+                [chat] = usage.copilot()  # 기본 켜짐. 무료 플랜의 프리미엄(한도 0)은 빼고 채팅만
+                settings.set_value("usage.copilot_github", "false")
+                [row] = usage.copilot()  # 끄면 GitHub에 묻지 않는다
+                self.assertEqual(row["label"], "프리미엄 요청")
+                self.assertEqual(cached.call_count, 1)
+                settings.set_value("usage.copilot_github", "true")
+            self.assertEqual((chat["label"], chat["percent"], chat["note"]), ("채팅", 0.5, "199/200 남음"))
+            self.assertEqual(chat["resets_at"], timegm((2027, 1, 1, 0, 0, 0)))
+            with patch.object(github_quota, "cached", return_value={"error": "login-needed", "fetched_at": 1}):
+                [row] = usage.copilot()
+            self.assertIn("gh auth login", row["note"])
+
+    def test_copilot_github_cache_refreshes_in_background(self):
+        with sandbox():
+            with patch.object(github_quota.subprocess, "Popen") as popen:
+                self.assertIsNone(github_quota.cached(now=1000.0))  # 캐시가 없으면 뒤에서 가져오게 한다
+                self.assertEqual(popen.call_count, 1)
+                github_quota.cached(now=1001.0)  # 가져오는 중이면 또 띄우지 않는다
+                self.assertEqual(popen.call_count, 1)
+            with patch.object(github_quota, "fetch", return_value={"data": {"quotas": {}}}):
+                github_quota.refresh()
+            with patch.object(github_quota.subprocess, "Popen") as popen:
+                fresh = github_quota.cached()
+                self.assertEqual(fresh["data"], {"quotas": {}})
+                popen.assert_not_called()  # 10분이 지나기 전에는 다시 묻지 않는다
+
     def test_menu_state_groups_pending_by_agent(self):
         with sandbox():
             request = Request(kind="permission", agent="codex", title="Codex · demo", subtitle="명령 실행", body="$ ls",
@@ -91,9 +126,13 @@ class UsageTests(unittest.TestCase):
             binary.write_text("v2 longer", encoding="utf-8")
             (base / "hook.log").write_text(json.dumps({"agent": "codex", "outcome": "error",
                                                        "reason": "unrecognized-payload", "time": "t"}) + "\n")
-            found = health.warnings()
-            self.assertTrue(any("codex 업데이트됨" in w for w in found), found)
-            self.assertTrue(any("unrecognized-payload" in w for w in found), found)
+            [update] = [w for w in health.dismissable_warnings() if w["key"] == "update:codex"]
+            self.assertIn("codex 업데이트됨", update["text"])
+            health.clear_warning(update["key"], update["value"])  # 써 보고 이상 없으면 ✕
+            self.assertFalse(any(w["key"] == "update:codex" for w in health.dismissable_warnings()))
+            binary.write_text("v3 even longer", encoding="utf-8")  # 또 바뀌면 다시 알린다
+            self.assertTrue(any(w["key"] == "update:codex" for w in health.dismissable_warnings()))
+            self.assertTrue(any("unrecognized-payload" in w["text"] for w in health.dismissable_warnings()))
             manifest.save({"agents": {"codex": {"hook": "codex/v9_9"}}})
             self.assertTrue(any("변환기 codex/v9_9가 없습니다" in w for w in health.warnings()))
 
@@ -102,9 +141,20 @@ class UsageTests(unittest.TestCase):
             error = {"agent": "claude", "outcome": "error", "reason": "hook-error", "time": "t1"}
             ok = {"agent": "claude", "outcome": "allow", "reason": "", "time": "t2"}
             write_json_lines(base / "hook.log", [error, ok])
-            self.assertEqual(health.warnings(), [])  # 오류 뒤에 정상 처리됨
+            self.assertEqual(health.dismissable_warnings(), [])  # 오류 뒤에 정상 처리됨
             write_json_lines(base / "hook.log", [error, ok, dict(error, time="t3")])
-            self.assertEqual(health.warnings(), ["claude: hook-error (t3)"])  # 다시 실패하면 보인다
+            self.assertEqual([w["text"] for w in health.dismissable_warnings()], ["claude: hook-error (t3)"])  # 다시 실패하면 보인다
+
+    def test_clear_log_warning(self):
+        with sandbox() as base:
+            error = {"agent": "claude", "outcome": "error", "reason": "hook-error", "time": "2026-12-02 01:16:52"}
+            write_json_lines(base / "hook.log", [error])
+            [warning] = health.dismissable_warnings()
+            health.clear_warning(warning["key"], warning["value"])
+            self.assertEqual(health.dismissable_warnings(), [])  # ✕로 지움 (로그 파일은 그대로)
+            self.assertTrue((base / "hook.log").read_text(encoding="utf-8"))
+            write_json_lines(base / "hook.log", [error, dict(error, time="2026-12-02 03:00:00")])
+            self.assertEqual(len(health.dismissable_warnings()), 1)  # 그 뒤 새 오류는 다시 보인다
 
 
 if __name__ == "__main__":

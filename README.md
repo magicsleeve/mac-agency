@@ -39,7 +39,10 @@ That's all. When the first notification shows up, click **Allow**.
   (Claude Code, Codex and Copilot).
 - **Start a new session with +.** Pick a folder, and a new terminal opens with your agent running.
 - **Quiet when you're watching.** Looking at the terminal already? Mac Agency stays out of your way.
-- **No keychain, no network.** Usage comes only from files your agents already write on your Mac.
+- **No keychain.** Usage comes from files your agents already write on your Mac. The one exception is Copilot,
+  which doesn't record its limits locally: if `gh` (GitHub CLI) is logged in to github.com, Mac Agency asks GitHub
+  through it every 10 minutes. `gh` signs the request; Mac Agency never sees a token. Turn it off in Settings →
+  "Fetch Copilot limits from GitHub" to keep everything offline.
 - **Korean and English.**
 
 The robot in your menu bar (<img src="docs/images/menubar.png" width="16" alt="">) shows how many requests are waiting.

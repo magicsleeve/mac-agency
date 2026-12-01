@@ -1,9 +1,10 @@
 """메뉴 막대용 빠른 상태 점검 (파일 몇 개와 stat만, 에이전트 명령은 실행하지 않음)."""
 
+import json
 import os
-from typing import List
+from typing import Dict, List
 
-from macagency import __version__, hooks, logs, manifest, notifier, protocol, versions
+from macagency import __version__, hooks, logs, manifest, notifier, paths, protocol, versions
 from macagency.i18n import language, t
 
 ALERT_REASONS = ("unrecognized-payload", "protocol-error", "hook-error", "hook-missing", "no-notifier", "unauthorized",
@@ -30,15 +31,55 @@ def warnings() -> List[str]:
         binary = info.get("binary")
         if binary and not os.path.exists(binary):
             found.append(t("binary_missing", lang, agent=agent))
-        elif binary and versions.fingerprint(binary) != info.get("fingerprint"):
-            found.append(t("agent_updated", lang, agent=agent, version=info.get("agent_version")))
     if data.get("agents") and data.get("macagency") and data.get("macagency").split(".")[0] != __version__.split(".")[0]:
         found.append(t("installed_by_other_version", lang, version=data["macagency"]))
-    # 에이전트(또는 훅)별 마지막 기록이 오류일 때만 알린다. 오류 뒤에 정상 처리된 기록이 있으면 이미 회복된 것으로 본다
+    return found
+
+
+def _cleared_path():
+    return paths.state_home() / "cleared-warnings.json"
+
+
+def _cleared() -> Dict[str, str]:
+    try:
+        data = json.loads(_cleared_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
+
+
+def dismissable_warnings() -> List[Dict[str, str]]:
+    """메뉴에서 ✕로 지울 수 있는 경고: {"key", "value", "text"}. clear_warning(key, value)로 지운다.
+
+    - 에이전트 업데이트("update:<agent>"): 설치 뒤 실행 파일이 바뀌었다. 써 보고 이상이 없으면 지운다.
+      지금 실행 파일 지문을 기억해 두고, 다시 바뀌면 또 알린다.
+    - 훅 오류("<agent>"): 에이전트(또는 훅)별 마지막 기록이 오류일 때만 알린다. 오류 뒤에 정상 처리된 기록이 있으면
+      이미 회복된 것으로 본다. 지우면 그 시각까지의 오류를 숨기고, 그 뒤 새 오류는 다시 보인다. 로그 파일은 그대로 둔다.
+    """
+    cleared = _cleared()
+    found = []
+    lang = language()
+    for agent, info in sorted(manifest.load().get("agents", {}).items()):
+        binary = info.get("binary")
+        current = versions.fingerprint(binary) if binary and os.path.exists(binary) else None
+        key = "update:" + agent
+        if current and current != info.get("fingerprint") and cleared.get(key) != current:
+            found.append({"key": key, "value": current,
+                          "text": t("agent_updated", lang, agent=agent, version=info.get("agent_version"))})
     latest = {}
     for entry in logs.tail(80):
-        latest[entry.get("agent") or entry.get("hook")] = entry
-    for name, entry in sorted(latest.items(), key=lambda item: str(item[0])):
-        if entry.get("reason") in ALERT_REASONS:
-            found.append("%s: %s (%s)" % (name or "?", entry["reason"], entry.get("time", "")))
+        latest[str(entry.get("agent") or entry.get("hook") or "?")] = entry
+    for name, entry in sorted(latest.items()):
+        when = str(entry.get("time", ""))
+        if entry.get("reason") in ALERT_REASONS and not (name in cleared and when <= cleared[name]):
+            found.append({"key": name, "value": when, "text": "%s: %s (%s)" % (name, entry["reason"], when)})
     return found
+
+
+def clear_warning(key: str, value: str) -> None:
+    """메뉴의 ✕. 업데이트 경고는 지금 지문을, 훅 오류 경고는 그 시각을 기억한다."""
+    from macagency.pending import atomic_write
+
+    cleared = _cleared()
+    cleared[key] = value if key.startswith("update:") else max(value, cleared.get(key, ""))
+    atomic_write(_cleared_path(), json.dumps(cleared, ensure_ascii=False) + "\n")

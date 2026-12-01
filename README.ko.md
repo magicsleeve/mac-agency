@@ -39,7 +39,9 @@ macOS에서 **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, **Antigravit
   (Claude Code, Codex, Copilot).
 - **+로 새 세션.** 폴더를 고르면 새 터미널이 열리고 에이전트가 실행됩니다.
 - **보고 있을 땐 조용히.** 이미 터미널을 보고 있다면 Mac Agency는 방해하지 않습니다.
-- **키체인도, 네트워크도 쓰지 않습니다.** 사용량은 에이전트가 내 맥에 이미 남긴 파일에서만 읽습니다.
+- **키체인을 쓰지 않습니다.** 사용량은 에이전트가 내 맥에 이미 남긴 파일에서 읽습니다. 예외는 한도를 로컬에 남기지 않는
+  Copilot뿐입니다. `gh`(GitHub CLI)가 github.com에 로그인돼 있으면 그것으로 10분마다 GitHub에 물어봅니다. 인증은 `gh`가 하고
+  MacAgency는 토큰을 보지 않습니다. 네트워크를 전혀 쓰지 않으려면 설정 → "Copilot 한도를 GitHub에서 가져오기"를 끄세요.
 - **한국어와 영어 지원.**
 
 메뉴 막대의 로봇(<img src="docs/images/menubar.png" width="16" alt="">)이 기다리는 요청 수를 알려 줍니다.

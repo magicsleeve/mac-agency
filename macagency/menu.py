@@ -2,6 +2,7 @@
 
 schema 1:
   {"schema": 1, "generated_at": epoch, "pending_count": int, "warnings": [str],
+   "dismissable_warnings": [{"key", "value", "text"}],  (✕로 지우는 경고: 훅 오류·에이전트 업데이트. 나중에 추가된 필드)
    "agents": [{"id", "label", "installed": bool, "pending_count": int,
                "usage": [usage 행 (usage.py 참고)],
                "pending": [{"id", "kind", "title", "subtitle", "body", "actions", "created", "project",
@@ -77,6 +78,7 @@ def build() -> Dict[str, Any]:
         "generated_at": time.time(),
         "pending_count": len(entries),
         "warnings": health.warnings(),
+        "dismissable_warnings": health.dismissable_warnings(),
         "agents": agents,
         "language": i18n.language(),
         "settings": settings.state(),

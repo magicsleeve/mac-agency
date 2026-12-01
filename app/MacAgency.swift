@@ -17,6 +17,7 @@ struct MenuState: Decodable {
     let generated_at: Double
     let pending_count: Int
     let warnings: [String]
+    let dismissable_warnings: [DismissableWarning]?  // ✕로 지우는 경고: 훅 오류·에이전트 업데이트 (나중에 추가된 필드)
     let agents: [AgentState]
     let settings: SettingsState?  // 나중에 추가된 필드 (없으면 설정 화면을 숨긴다)
     let language: String?  // 나중에 추가된 필드
@@ -65,6 +66,12 @@ var appLanguage: String = Locale.preferredLanguages.first(where: { $0.hasPrefix(
 func L(_ ko: String, _ en: String) -> String { appLanguage == "ko" ? ko : en }
 
 let supportedSettingsSchema = 1
+
+struct DismissableWarning: Decodable, Hashable {
+    let key: String
+    let value: String
+    let text: String
+}
 
 struct SettingsState: Decodable {
     let schema: Int
@@ -226,7 +233,16 @@ final class Store: ObservableObject {
     }
 
     var pendingCount: Int { state?.pending_count ?? 0 }
-    var hasWarnings: Bool { !(state?.warnings.isEmpty ?? true) || error != nil }
+    var hasWarnings: Bool {
+        !(state?.warnings.isEmpty ?? true) || !(state?.dismissable_warnings?.isEmpty ?? true) || error != nil
+    }
+
+    func clearWarning(_ warning: DismissableWarning) {
+        Task {
+            _ = await runPython("macagency", ["warnings", "clear", warning.key, warning.value])
+            await refresh()
+        }
+    }
 
     func scheduleRefresh() {
         guard !scheduled else { return }
@@ -1088,6 +1104,11 @@ struct SettingsView: View {
                        L("켜면 보고 있는 동안엔 메뉴에만 올리고, 다른 앱으로 가면 알림을 띄워요.",
                          "When on, it goes to the menu while you're in the terminal and notifies once you switch apps."))
 
+                header(L("사용량", "Usage"))
+                toggle(L("Copilot 한도를 GitHub에서 가져오기", "Fetch Copilot limits from GitHub"), "usage.copilot_github",
+                       L("gh(GitHub CLI)에 로그인된 github.com 계정으로 10분마다 GitHub에 요청해요(네트워크). 끄면 이번 달 사용 횟수만 보여요.",
+                         "Asks GitHub every 10 minutes with the github.com account logged in to gh (GitHub CLI). Turn off to stay offline and show only this month's count."))
+
                 header(L("새 세션 (+)", "New session (+)"))
                 TextSettingRow(title: L("터미널 명령", "Terminal command"), key: "launch.terminal")
                 Text(L("{script}: 폴더로 이동해 에이전트를 실행하는 스크립트. {folder} {agent} {command}도 쓸 수 있어요. 기본값은 macOS 터미널.",
@@ -1165,6 +1186,20 @@ struct ContentView: View {
             ForEach(store.state?.warnings ?? [], id: \.self) { warning in
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange).padding(.horizontal, 12).padding(.bottom, 4)
+            }
+            ForEach(store.state?.dismissable_warnings ?? [], id: \.self) { warning in
+                HStack(alignment: .firstTextBaseline) {
+                    Label(warning.text, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                    Spacer()
+                    Button { store.clearWarning(warning) } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless).help(warning.key.hasPrefix("update:")
+                          ? L("이상 없으면 지우기 (다시 업데이트되면 또 알려요)", "Dismiss if it works fine (shown again on the next update)")
+                          : L("경고 지우기 (로그 파일은 그대로)", "Clear warning (the log file is kept)"))
+                }
+                .padding(.horizontal, 12).padding(.bottom, 4)
             }
             Divider()
             ScrollView {

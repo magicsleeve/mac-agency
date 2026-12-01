@@ -1,4 +1,5 @@
-"""요금제 사용량. 키체인·네트워크 없이 에이전트가 남긴 로컬 파일만 읽는다.
+"""요금제 사용량. 키체인 없이 에이전트가 남긴 로컬 파일을 읽는다.
+예외: Copilot 한도는 설정(usage.copilot_github)을 켰을 때만 gh로 GitHub에서 가져온다 (github_quota.py).
 
 각 함수는 표시용 행 목록을 돌려준다:
   {"label": str, "percent": float|None, "value": str, "resets_at": epoch초|None, "as_of": epoch초|None, "note": str}
@@ -111,7 +112,38 @@ def _next_month_start(now: float) -> float:
     return calendar.timegm((year, month, 1, 0, 0, 0))
 
 
+def _copilot_quota_rows(record: Dict[str, Any]) -> List[Dict[str, Any]]:
+    data = record.get("data") or {}
+    resets_at = _epoch(data.get("reset"))
+    rows = []
+    for key, label in (("premium_interactions", t("premium_requests")), ("chat", t("chat_quota"))):
+        quota = (data.get("quotas") or {}).get(key) or {}
+        total, remaining, left = quota.get("entitlement"), quota.get("remaining"), quota.get("percent_remaining")
+        if quota.get("unlimited") or not isinstance(total, (int, float)) or total <= 0:
+            continue  # 무제한이거나 제공되지 않는 한도(무료 플랜의 프리미엄 등)는 보이지 않는다
+        percent = round(100.0 - float(left), 1) if isinstance(left, (int, float)) else None
+        rows.append(_row(label, percent, resets_at=resets_at, as_of=record.get("fetched_at"),
+                         note=t("quota_left", remaining="%g" % (remaining or 0), total="%g" % total)))
+    return rows
+
+
 def copilot(now: Optional[float] = None) -> List[Dict[str, Any]]:
+    """설정을 켰으면 GitHub에서 가져온 한도, 아니면(또는 가져오지 못하면) 이번 달 프리미엄 요청 수."""
+    from macagency import github_quota, settings
+
+    if settings.load().get("usage.copilot_github"):
+        record = github_quota.cached(now)
+        rows = _copilot_quota_rows(record) if record and record.get("data") else []
+        if rows:
+            return rows
+        note = t("gh_quota_" + record["error"].replace("-", "_")) if record and record.get("error") else t("gh_quota_loading")
+        local = _copilot_local(now)
+        local[0]["note"] = note
+        return local
+    return _copilot_local(now)
+
+
+def _copilot_local(now: Optional[float] = None) -> List[Dict[str, Any]]:
     """이번 달(UTC) 세션들의 프리미엄 요청 수 합계. 한도는 로컬에 없어 %는 표시하지 않는다."""
     now = time.time() if now is None else now
     home = os.environ.get("COPILOT_HOME") or os.path.expanduser("~/.copilot")
