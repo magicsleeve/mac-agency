@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/images/icon.png" width="128" alt="Mac Agency icon"></p>
 
+English | [한국어](README.ko.md)
+
 # Mac Agency
 
 **Your agents will follow your screen.**
