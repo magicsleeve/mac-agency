@@ -1,0 +1,14 @@
+{
+  "conversationId": "agy-conversation-000",
+  "workspacePaths": [
+    "/tmp/project"
+  ],
+  "transcriptPath": "/tmp/agy.jsonl",
+  "toolCall": {
+    "name": "run_command",
+    "args": {
+      "CommandLine": "git status --short",
+      "Cwd": "/tmp/project"
+    }
+  }
+}

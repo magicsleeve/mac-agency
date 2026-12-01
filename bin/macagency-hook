@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""에이전트 훅 진입점: macagency-hook --hook <agent/module> --event <이벤트>
+
+설치기가 에이전트 버전에 맞는 변환기를 골라 --hook으로 고정해 둔다. 실행 중에는 버전을 확인하지 않는다.
+어떤 오류가 나도 결정 없이 exit 0으로 끝낸다(fail-open): 에이전트 자체 프롬프트가 그대로 동작한다.
+"""
+
+import argparse
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+# 훅 프로세스의 cwd는 에이전트가 정하므로 패키지 경로는 실행 파일 위치로 고정한다
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from macagency import client, hooks, logs, paths  # noqa: E402
+from macagency.model import PayloadError, ProtocolError  # noqa: E402
+
+
+def _capture(hook: str, event: str, payload: dict) -> None:
+    """state_home/capture 파일이 있으면 실제 훅 입력을 저장한다 (변환기 테스트 샘플을 실제 입력으로 바꿀 때)."""
+    if not (paths.state_home() / "capture").exists():
+        return
+    try:
+        directory = paths.state_home() / "captures" / hook.replace("/", "-")
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        (directory / ("%s-%s.json" % (event, stamp))).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--hook", required=True, help="변환기 이름, 예: codex/v0_172")
+    parser.add_argument("--event", required=True)
+    args = parser.parse_args()
+    base = {"hook": args.hook, "event": args.event, "outcome": "error", "source": "hook"}
+    try:
+        module = hooks.load(args.hook)
+    except (LookupError, ImportError) as error:
+        logs.write(dict(base, reason="hook-missing", detail=str(error)))
+        return 0
+    base["agent"] = module.AGENT
+    try:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict):
+            raise ValueError("최상위 값이 객체가 아님")
+    except ValueError as error:
+        logs.write(dict(base, reason="invalid-json", detail=str(error)))
+        return 0
+    _capture(args.hook, args.event, payload)
+    try:
+        request = module.to_request(args.event, payload)
+        if request is None:
+            return 0
+        result = client.ask(request)
+        output = module.to_output(args.event, payload, result)
+    except PayloadError as error:
+        # 에이전트가 업데이트돼 입력 형식이 바뀌었을 수 있다. 메뉴 막대가 이 기록을 경고로 보여준다
+        logs.write(dict(base, reason="unrecognized-payload", detail=str(error), keys=sorted(payload)[:40]))
+        return 0
+    except ProtocolError as error:
+        logs.write(dict(base, reason="protocol-error", detail=str(error)))
+        return 0
+    except Exception as error:  # noqa: BLE001 - 훅은 절대 에이전트를 막지 않는다
+        logs.write(dict(base, reason="hook-error", detail="%s: %s" % (type(error).__name__, error),
+                        trace=traceback.format_exc(limit=3)[-800:]))
+        return 0
+    if output is not None:
+        sys.stdout.write(json.dumps(output, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

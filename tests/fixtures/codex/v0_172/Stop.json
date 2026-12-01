@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "codex-session-456",
+  "cwd": "/tmp/project",
+  "transcript_path": "/tmp/codex.jsonl",
+  "last_assistant_message": "완료했습니다."
+}

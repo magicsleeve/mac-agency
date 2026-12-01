@@ -1,0 +1,7 @@
+{
+  "sessionId": "copilot-session-789",
+  "cwd": "/tmp/project",
+  "toolName": "bash",
+  "toolArgs": "{\"command\": \"git status --short\"}",
+  "timestamp": "2026-12-01T00:00:00Z"
+}
