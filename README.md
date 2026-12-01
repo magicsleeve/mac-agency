@@ -40,4 +40,4 @@ That's all. When the first notification shows up, click **Allow**.
 
 The robot in your menu bar (<img src="docs/images/menubar.png" width="16" alt="">) shows how many requests are waiting.
 
-That's it. Happy hunting.
+That's it. Happy lounging.
