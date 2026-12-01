@@ -65,7 +65,7 @@ class InstallTests(unittest.TestCase):
         with patch("macagency.versions.detect", fake_detect("0.172.0")):
             install.install_agent("codex", False, False, None)
         commands = install.installed_commands(self.read(".codex/hooks.json"), "grouped")
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), len(hooks.installed_events(hooks.load("codex/v0_172"))))
         self.assertTrue(all("--hook codex/v0_172" in c for c in commands))
 
     def test_unsupported_version_is_refused(self):
@@ -87,7 +87,8 @@ class InstallTests(unittest.TestCase):
         data = self.read(".claude/settings.json")
         self.assertNotIn("claudebar", json.dumps(data))
         self.assertEqual(data["model"], "x")
-        self.assertEqual(len(install.installed_commands(data, "grouped")), 2)
+        self.assertEqual(len(install.installed_commands(data, "grouped")),
+                         len(hooks.installed_events(hooks.load("claude/v2_1"))))
 
     def test_flat_and_named_layouts_round_trip(self):
         with patch("macagency.versions.detect", fake_detect("1.0.117")):

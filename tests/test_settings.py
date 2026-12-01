@@ -35,6 +35,11 @@ class SettingsTests(unittest.TestCase):
                 settings.set_value("nope", "true")
             stored = json.loads(settings.path().read_text(encoding="utf-8"))
             self.assertEqual(stored, {"schema": 1, "values": {"stop.timeout_minutes": 10, "agents.codex.enabled": False}})
+            settings.set_value("app.width", "460")
+            with self.assertRaises(ValueError):
+                settings.set_value("app.width", "500")
+            self.assertEqual(settings.load()["app.width"], 460)
+            self.assertEqual(settings.state()["choices"]["app.max_height"], list(settings.HEIGHT_CHOICES))
             self.assertEqual(settings.reset(), settings.DEFAULTS)
 
     def test_apply(self):

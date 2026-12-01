@@ -27,6 +27,42 @@ def guess_target_bundle() -> Optional[str]:
     return None
 
 
+def _agent_tty() -> Optional[str]:
+    """훅을 부른 에이전트가 붙어 있는 터미널(tty). 부모 프로세스를 거슬러 올라가며 찾는다."""
+    pid = os.getppid()
+    for _ in range(6):
+        try:
+            output = subprocess.run(["/bin/ps", "-o", "tty=,ppid=", "-p", str(pid)], capture_output=True, text=True,
+                                    check=False, timeout=2).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if len(output) != 2:
+            return None
+        tty, parent = output
+        if tty not in ("??", "-"):
+            return tty if tty.startswith("/dev/") else "/dev/" + tty
+        if not parent.isdigit() or int(parent) <= 1:
+            return None
+        pid = int(parent)
+    return None
+
+
+def terminal_address() -> dict:
+    """훅이 끝난 뒤에도 그 세션에 글을 보낼 수 있는 주소: herdr 터미널, 또는 터미널 앱 + tty."""
+    if os.environ.get("MACAGENCY_FRONTMOST") is not None:  # 테스트: 실제 프로세스를 뒤지지 않는다
+        return {}
+    address = {}
+    if os.environ.get("HC_TERMINAL_ID"):
+        address["herdr"] = os.environ["HC_TERMINAL_ID"]
+    tty = _agent_tty()
+    if tty:
+        address["tty"] = tty
+    bundle = guess_target_bundle()
+    if bundle:
+        address["bundle"] = bundle
+    return address
+
+
 def frontmost_bundle() -> Optional[str]:
     if os.environ.get("MACAGENCY_FRONTMOST") is not None:  # 테스트용
         return os.environ["MACAGENCY_FRONTMOST"] or None

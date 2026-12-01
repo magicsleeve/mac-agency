@@ -7,12 +7,12 @@ Stop: {"decision":"block","reason":...}를 내면 멈추지 않고 reason을 다
 
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from macagency.i18n import t
 from macagency.model import PayloadError
 from macagency.protocol import v1
-from macagency.text import clip, summarize_tool, title
+from macagency.text import clip, headline, summarize_message, summarize_tool, title
 
 AGENT = "claude"
 NAME = "claude/v2_1"
@@ -31,6 +31,23 @@ EVENTS = {
     "Stop": {"timeout": 1900},
 }
 LABEL = "Claude"
+
+# 알림 없이 세션 상태만 기록하는 이벤트: 세션 시작 → + 버튼으로 연 세션이면 고정, 사용자 지시·도구 실행 끝 → 진행 중, 세션 종료 → 기록·고정 삭제
+STATUS_EVENTS = {
+    "SessionStart": {"timeout": 10},  # + 버튼으로 연 세션을 고정 (launch.py)
+    "UserPromptSubmit": {"timeout": 10},
+    "PostToolUse": {"timeout": 10},
+    "SessionEnd": {"timeout": 10},
+}
+
+
+def to_status(event: str, payload: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not session:
+        return None
+    if event == "SessionStart":
+        return session, "started"
+    return session, "ended" if event == "SessionEnd" else "working"
 # 터미널 프롬프트가 예/아니오인 게 확실한 도구만 알림에서 승인·거부한다 (mcp__* 포함)
 YES_NO_TOOLS = {"Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"}
 TAIL_BYTES = 256 * 1024
@@ -83,6 +100,37 @@ def last_assistant_text(path: str) -> str:
     return ""
 
 
+def turn_intent(path: str) -> str:
+    """이번 턴에서 도구를 부르기 직전 Claude가 쓴 문장 (예: "설정 파일의 timeout을 고칠게요").
+
+    사용자의 새 메시지를 만나면 멈춘다: 이전 턴의 문장을 이번 요청의 설명으로 쓰지 않는다.
+    """
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - TAIL_BYTES))
+            lines = stream.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        content = (record.get("message") or {}).get("content")
+        if record.get("type") == "user":
+            if isinstance(content, str) or any(isinstance(b, dict) and b.get("type") == "text" for b in content or ()):
+                return ""  # 사용자 메시지: 이번 턴의 시작
+            continue  # tool_result
+        if record.get("type") == "assistant" and isinstance(content, list):
+            texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+            if any(text.strip() for text in texts):
+                return headline("\n".join(texts), 100)
+    return ""
+
+
 def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     cwd = payload.get("cwd") or ""
     transcript = payload.get("transcript_path") or ""
@@ -93,6 +141,10 @@ def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             raise PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
         suggestions = payload.get("permission_suggestions") or []
         subtitle, body = _summary(tool, inp)
+        if transcript and not (tool == "Bash" and inp.get("description")):
+            intent = turn_intent(transcript)  # Bash 외 도구엔 설명이 없어, 직전에 Claude가 쓴 문장을 붙인다
+            if intent:
+                body = intent + "\n" + body
         actions = []
         if tool in YES_NO_TOOLS or tool.startswith("mcp__"):
             actions = ["allow", "always", "deny"] if suggestions else ["allow", "deny"]
@@ -112,7 +164,7 @@ def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if event == "Stop":
         message = payload.get("last_assistant_message") or last_assistant_text(transcript) or t("finished")
         return v1.request(
-            "stop", AGENT, title(LABEL, cwd, t("task_done")), clip(message), subtitle=t("task_done"), actions=["reply"],
+            "stop", AGENT, title(LABEL, cwd, t("task_done")), summarize_message(message), subtitle=t("task_done"), actions=["reply"],
             focus="skip", cancel_on_focus=True, timeout=_wait_seconds(event),
             watch={"type": "claude-transcript", "path": transcript, "mode": "prompt"} if transcript else None,
             log={"hook": NAME, "stop_hook_active": bool(payload.get("stop_hook_active"))}, **common,

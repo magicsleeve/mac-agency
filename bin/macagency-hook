@@ -15,8 +15,12 @@ from pathlib import Path
 # 훅 프로세스의 cwd는 에이전트가 정하므로 패키지 경로는 실행 파일 위치로 고정한다
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from macagency import client, hooks, logs, paths  # noqa: E402
+from macagency import client, hooks, launch, logs, paths, sessions  # noqa: E402
+from macagency.apps import guess_target_bundle, terminal_address  # noqa: E402
 from macagency.model import PayloadError, ProtocolError  # noqa: E402
+
+
+CAPTURE_KEEP = 20
 
 
 def _capture(hook: str, event: str, payload: dict) -> None:
@@ -29,6 +33,9 @@ def _capture(hook: str, event: str, payload: dict) -> None:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         (directory / ("%s-%s.json" % (event, stamp))).write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 이벤트별 최근 CAPTURE_KEEP개만 남긴다 (명령·메시지 원문이 들어 있으므로 쌓아두지 않는다)
+        for old in sorted(directory.glob("%s-*.json" % event))[:-CAPTURE_KEEP]:
+            old.unlink()
     except OSError:
         pass
 
@@ -54,6 +61,16 @@ def main() -> int:
         return 0
     _capture(args.hook, args.event, payload)
     try:
+        if args.event in getattr(module, "STATUS_EVENTS", {}):
+            # 알림 없이 세션 상태만 기록하고 바로 끝낸다 (도구 호출마다 실행될 수 있어 가볍게)
+            update = module.to_status(args.event, payload)
+            if update and update[1] == "started":
+                launch.link(module.AGENT, update[0], guess_target_bundle())
+            elif update:
+                # 터미널 주소도 갱신한다 (답장 창이 닫힌 '!' 세션에 보낼 때 씀). 도구 호출마다 오는 PostToolUse는 가볍게 넘긴다
+                address = None if args.event.lower() == "posttooluse" else terminal_address()
+                sessions.set_status(module.AGENT, update[0], update[1], address)
+            return 0
         request = module.to_request(args.event, payload)
         if request is None:
             return 0

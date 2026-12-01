@@ -14,9 +14,14 @@ from macagency.pending import atomic_write
 SCHEMA = 1
 TIMEOUT_CHOICES = (5, 10, 15, 30)  # 분. 훅 timeout(약 31분)을 넘길 수 없다
 LANGUAGE_CHOICES = ("auto", "ko", "en")
+WIDTH_CHOICES = (380, 460, 560)  # 메뉴 창 너비(pt)
+HEIGHT_CHOICES = (480, 620, 800, 1000)  # 목록 최대 높이(pt). 내용이 적으면 그보다 작다
 
 DEFAULTS: Dict[str, Any] = {
     "language": "auto",
+    # 메뉴 막대 창
+    "app.width": 380,
+    "app.max_height": 620,
     # 승인 요청
     "permission.timeout_minutes": 30,
     "permission.banner": True,
@@ -27,6 +32,23 @@ DEFAULTS: Dict[str, Any] = {
     "stop.queue_when_focused": False,
 }
 DEFAULTS.update({"agents.%s.enabled" % agent: True for agent in hooks.REGISTRY})
+# 새 세션(+): 터미널을 여는 명령과 에이전트별 실행 명령. launch.py 참고
+DEFAULTS.update({
+    "launch.terminal": "open -a Terminal {script}",
+    "launch.claude.command": "claude",
+    "launch.codex.command": "codex",
+    "launch.copilot.command": "copilot",
+})
+TEXT_KEYS = ("launch.terminal", "launch.claude.command", "launch.codex.command", "launch.copilot.command")
+
+# 고를 수 있는 값이 정해진 설정 (나머지는 true/false)
+CHOICES: Dict[str, tuple] = {
+    "language": LANGUAGE_CHOICES,
+    "permission.timeout_minutes": TIMEOUT_CHOICES,
+    "stop.timeout_minutes": TIMEOUT_CHOICES,
+    "app.width": WIDTH_CHOICES,
+    "app.max_height": HEIGHT_CHOICES,
+}
 
 
 def path():
@@ -36,10 +58,10 @@ def path():
 def _valid(key: str, value: Any) -> bool:
     if key not in DEFAULTS:
         return False
-    if key.endswith(".timeout_minutes"):
-        return type(value) is int and value in TIMEOUT_CHOICES
-    if key == "language":
-        return value in LANGUAGE_CHOICES
+    if key in CHOICES:
+        return type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
+    if key in TEXT_KEYS:
+        return isinstance(value, str) and 0 < len(value.strip()) <= 2000
     return type(value) is bool
 
 
@@ -58,20 +80,21 @@ def load() -> Dict[str, Any]:
 def parse_value(key: str, text: str) -> Any:
     if key not in DEFAULTS:
         raise ValueError("모르는 설정: %s" % key)
-    if key.endswith(".timeout_minutes"):
+    if key in CHOICES and isinstance(CHOICES[key][0], int):
         try:
             value = int(text)
         except ValueError:
             raise ValueError("%s는 숫자여야 합니다" % key)
-    elif key == "language":
+    elif key in CHOICES or key in TEXT_KEYS:
         value = text
     elif text in ("true", "false"):
         value = text == "true"
     else:
         raise ValueError("%s는 true 또는 false여야 합니다" % key)
     if not _valid(key, value):
-        choices = LANGUAGE_CHOICES if key == "language" else TIMEOUT_CHOICES
-        raise ValueError("%s에 쓸 수 없는 값: %s (가능: %s)" % (key, text, ", ".join(map(str, choices))))
+        if key in TEXT_KEYS:
+            raise ValueError("%s는 비어 있지 않은 명령이어야 합니다" % key)
+        raise ValueError("%s에 쓸 수 없는 값: %s (가능: %s)" % (key, text, ", ".join(map(str, CHOICES[key]))))
     return value
 
 
@@ -91,7 +114,7 @@ def reset() -> Dict[str, Any]:
 def state() -> Dict[str, Any]:
     """menu-state에 싣는 형태."""
     return {"schema": SCHEMA, "values": load(), "timeout_choices": list(TIMEOUT_CHOICES),
-            "language_choices": list(LANGUAGE_CHOICES)}
+            "language_choices": list(LANGUAGE_CHOICES), "choices": {k: list(v) for k, v in CHOICES.items()}}
 
 
 def apply(request: Request, values: Optional[Dict[str, Any]] = None) -> Optional[str]:

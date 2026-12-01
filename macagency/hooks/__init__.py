@@ -10,6 +10,9 @@
   to_request(event, payload) -> dict | None   (모르는 형식이면 PayloadError)
   to_output(event, payload, result) -> dict | None
 
+선택: STATUS_EVENTS({이벤트: {"timeout": 초, "matcher"?: str}})와 to_status(event, payload) -> (세션, 상태) | None.
+  알림 없이 세션 상태만 기록하는 이벤트(사용자 지시·도구 실행 끝·세션 종료). 상태는 sessions.py 참고.
+
 형식이 바뀐 새 에이전트 버전이 나오면 기존 모듈의 MAX_VERSION을 닫고 새 모듈을 추가한다.
 형식이 같으면 MAX_VERSION만 넓히고 VERIFIED를 갱신한다.
 """
@@ -30,6 +33,11 @@ REQUIRED = (
     "AGENT", "NAME", "MIN_VERSION", "MAX_VERSION", "VERIFIED", "PROTOCOL", "SOURCES",
     "CONFIG_PATH", "LAYOUT", "EVENTS", "to_request", "to_output",
 )
+
+
+def installed_events(module) -> dict:
+    """설치할 이벤트 전체: 알림 이벤트(EVENTS) + 상태 이벤트(STATUS_EVENTS)."""
+    return dict(module.EVENTS, **getattr(module, "STATUS_EVENTS", {}))
 
 
 def load(name: str):

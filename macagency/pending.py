@@ -20,7 +20,9 @@ from macagency.model import Request
 from macagency.paths import pending_directory
 
 SCHEMA = 1
-RESPONSES = ("allow", "always", "deny", "click", "reply")
+RESPONSES = ("allow", "always", "deny", "click", "reply", "dismiss")
+# 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기
+ALWAYS_ALLOWED = ("click", "dismiss")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -96,7 +98,7 @@ def write_response(request_id: str, action: str, text: str = "") -> Path:
         raise ValueError("대기 중인 요청을 찾을 수 없습니다.")
     if entry.get("schema") != SCHEMA:
         raise ValueError("이 요청은 다른 버전의 macAgency가 만들었습니다 (schema %r)." % entry.get("schema"))
-    if action != "click" and action not in entry.get("actions", []):
+    if action not in ALWAYS_ALLOWED and action not in entry.get("actions", []):
         raise ValueError("이 요청에서 쓸 수 없는 응답입니다: %s" % action)
     if action == "reply" and not text.strip():
         raise ValueError("답장 내용이 비어 있습니다.")
@@ -123,6 +125,7 @@ class PendingRequest:
             "macagency": __version__,
             "id": self.request_id,
             "agent": request.agent,
+            "session": request.session,  # 핀(세션 고정)에 쓴다. 이전 항목엔 없다
             "kind": request.kind,
             "created": time.time(),
             "cwd": request.cwd,
@@ -160,7 +163,7 @@ class PendingRequest:
         text = response.get("text", "")
         if action not in RESPONSES or not isinstance(text, str):
             return None
-        if action != "click" and action not in self.entry["actions"]:
+        if action not in ALWAYS_ALLOWED and action not in self.entry["actions"]:
             return None
         return {"action": action, "text": text}
 

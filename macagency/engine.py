@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from macagency import logs, notifier, settings, watchers
+from macagency import launch, logs, notifier, sessions, settings, watchers
 from macagency.apps import frontmost_bundle, guess_target_bundle
 from macagency.model import Request, Result
 from macagency.pending import PendingRequest
@@ -22,6 +22,8 @@ def _focused(request: Request) -> bool:
 
 
 def _log(request: Request, result: Result) -> Result:
+    sessions.record(request, sessions.status_after(request, result))
+    launch.remember_folder(request.cwd)  # + 버튼의 최근 폴더 목록
     record = {
         "agent": request.agent,
         "session": request.session[:8],
@@ -40,6 +42,8 @@ def _log(request: Request, result: Result) -> Result:
 def _check(pending: PendingRequest, watcher) -> Optional[Result]:
     response = pending.take_response()
     if response:
+        if response["action"] == "dismiss":  # 메뉴의 ✕: 결정 없이 끝낸다 (에이전트는 그대로 멈춘다)
+            return Result("dismissed", source="menu")
         return Result(response["action"], text=response["text"], source="menu")
     if watcher is not None:
         reason = watcher.poll()

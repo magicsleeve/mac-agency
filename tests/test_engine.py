@@ -62,6 +62,12 @@ class EngineTests(unittest.TestCase):
             result = engine.ask(request(kind="stop", actions=["reply"]))
         self.assertEqual((result.outcome, result.text), ("reply", "다음 지시"))
 
+    def test_menu_dismiss(self):
+        with sandbox(output="", delay="30"):
+            respond_when_pending("dismiss")
+            result = engine.ask(request(kind="stop", actions=["reply"]))
+        self.assertEqual((result.outcome, result.source), ("dismissed", "menu"))
+
     def test_skip_when_target_app_focused(self):
         with sandbox(output="allow", frontmost=TERMINAL) as base:
             result = engine.ask(request(focus="skip"))

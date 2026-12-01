@@ -103,7 +103,7 @@ def apply_install(data: Dict[str, Any], module) -> Dict[str, Any]:
         raise ConfigurationError("%s의 %s 항목이 객체가 아닙니다" % (module.CONFIG_PATH, key))
     remove_commands(result, key, MARKER)
     section = result.setdefault(key, {})
-    for event, spec in module.EVENTS.items():
+    for event, spec in hooks.installed_events(module).items():
         if not isinstance(section.setdefault(event, []), list):
             raise ConfigurationError("%s.%s가 배열이 아닙니다" % (key, event))
         section[event].append(_entry(module.LAYOUT, command(module, event), spec))
@@ -199,12 +199,12 @@ def install_agent(agent: str, dry_run: bool, replace_claudebar: bool, hook: Opti
         record["protocol"] = protocol.CURRENT
         record["agents"][agent] = {
             "hook": module.NAME, "protocol": module.PROTOCOL, "config": str(path),
-            "events": sorted(module.EVENTS), "agent_version": info["version"], "binary": info["binary"],
+            "events": sorted(hooks.installed_events(module)), "agent_version": info["version"], "binary": info["binary"],
             "fingerprint": info["fingerprint"], "installed_at": datetime.datetime.now().isoformat(timespec="seconds"),
         }
         manifest.save(record)
     return {"agent": agent, "status": status, "path": str(path), "hook": module.NAME, "version": info["version"],
-            "verified": module.VERIFIED, "events": sorted(module.EVENTS), "removed": removed}
+            "verified": module.VERIFIED, "events": sorted(hooks.installed_events(module)), "removed": removed}
 
 
 def uninstall_agent(agent: str, dry_run: bool) -> Dict[str, Any]:
@@ -264,7 +264,7 @@ def doctor() -> List[Dict[str, str]]:
         if module.PROTOCOL not in protocol.CODECS:
             add("error", agent, "변환기가 쓰는 프로토콜 v%s를 엔진이 지원하지 않습니다" % module.PROTOCOL)
         commands = installed_commands(read_json(Path(entry["config"])), module.LAYOUT)
-        missing = [event for event in module.EVENTS if command(module, event) not in commands]
+        missing = [event for event in hooks.installed_events(module) if command(module, event) not in commands]
         if missing:
             add("error", agent, "설정에 훅이 없습니다: %s — install 다시 실행" % ", ".join(missing))
         if not info["binary"]:

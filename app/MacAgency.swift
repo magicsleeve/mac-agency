@@ -20,6 +20,7 @@ struct MenuState: Decodable {
     let agents: [AgentState]
     let settings: SettingsState?  // 나중에 추가된 필드 (없으면 설정 화면을 숨긴다)
     let language: String?  // 나중에 추가된 필드
+    let recent_folders: [String]?
 }
 
 enum SettingValue: Decodable, Equatable {
@@ -58,6 +59,23 @@ struct SettingsState: Decodable {
     let values: [String: SettingValue]
     let timeout_choices: [Int]
     let language_choices: [String]?
+    let choices: [String: [Int]]?  // 숫자 선택지만 (language는 문자열이라 위 필드를 쓴다)
+
+    enum CodingKeys: String, CodingKey { case schema, values, timeout_choices, language_choices, choices }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try container.decode(Int.self, forKey: .schema)
+        values = try container.decode([String: SettingValue].self, forKey: .values)
+        timeout_choices = try container.decode([Int].self, forKey: .timeout_choices)
+        language_choices = try? container.decode([String].self, forKey: .language_choices)
+        // choices에는 문자열 선택지(language)도 섞여 있다: 숫자 목록만 받는다
+        let raw = (try? container.decode([String: [SettingValue]].self, forKey: .choices)) ?? [:]
+        choices = raw.compactMapValues { list in
+            let numbers = list.compactMap { value -> Int? in if case .int(let n) = value { return n } else { return nil } }
+            return numbers.count == list.count ? numbers : nil
+        }
+    }
 }
 
 struct AgentState: Decodable, Identifiable {
@@ -67,6 +85,15 @@ struct AgentState: Decodable, Identifiable {
     let pending_count: Int
     let usage: [UsageRow]
     let pending: [PendingItem]
+    let pins: [PinState]?  // 나중에 추가된 필드
+    let can_launch: Bool?  // + 버튼 (나중에 추가된 필드)
+    let starting: [StartingState]?
+}
+
+/// + 버튼으로 실행했지만 아직 세션 시작 훅이 오지 않은 것
+struct StartingState: Decodable, Identifiable {
+    let id: String
+    let project: String
 }
 
 struct UsageRow: Decodable, Hashable {
@@ -88,6 +115,20 @@ struct PendingItem: Decodable, Identifiable {
     let created: Double?
     let project: String
     let can_answer: Bool
+    let session: String?  // 나중에 추가된 필드
+    let pinned: Bool?
+}
+
+/// 고정(핀)한 세션. status: permission(?) | stop(!) | none(-)
+struct PinState: Decodable, Identifiable {
+    let session: String
+    let project: String
+    let cwd: String
+    let target_bundle: String?
+    let status: String
+    let pending_id: String?
+    let can_send: Bool?  // 답장 창이 닫힌 '!' 세션에 터미널로 보낼 수 있는지 (나중에 추가된 필드)
+    var id: String { "pin:" + session }
 }
 
 // MARK: - 실행 도우미
@@ -209,6 +250,59 @@ final class Store: ObservableObject {
         timer = nil
     }
 
+    func intSetting(_ key: String, _ fallback: Int) -> Int {
+        if case .int(let value)? = settings[key] { return value }
+        return fallback
+    }
+
+    func launch(agent: String, folder: String) {
+        Task {
+            let (status, _) = await runPython("macagency", ["launch", agent, folder])
+            if status != 0 { error = L("새 세션을 열지 못했습니다 — 설정의 시작 명령을 확인하세요", "Couldn't start a session — check the launch command in Settings") }
+            await refresh()
+        }
+    }
+
+    /// 폴더 선택 창. 메뉴 창은 포커스를 잃으면 닫히므로 앱을 앞으로 가져온 뒤 띄운다
+    func chooseFolderAndLaunch(agent: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L("여기서 시작", "Start here")
+        panel.message = L("새 세션을 시작할 폴더를 고르세요", "Choose a folder for the new session")
+        if panel.runModal() == .OK, let url = panel.url {
+            launch(agent: agent, folder: url.path)
+        }
+    }
+
+    /// 답장 창이 닫힌 '!' 세션: 그 세션의 터미널(herdr·Terminal·iTerm)에 직접 입력한다
+    func send(agent: String, session: String, text: String) {
+        busy.insert(session)
+        Task {
+            let (status, _) = await runPython("macagency", ["send", agent, session, text])
+            if status != 0 { error = L("보내지 못했습니다 — 터미널 탭이 닫혔거나 작업 중일 수 있어요", "Couldn't send — the terminal tab may be closed or busy") }
+            busy.remove(session)
+            await refresh()
+        }
+    }
+
+    func pin(_ item: PendingItem) {
+        Task {
+            let (status, _) = await runPython("macagency", ["pin", "add", item.id])
+            if status != 0 { error = L("고정하지 못했습니다", "Couldn't pin") }
+            await refresh()
+        }
+    }
+
+    func unpin(agent: String, session: String) {
+        Task {
+            _ = await runPython("macagency", ["pin", "remove", agent, session])
+            await refresh()
+        }
+    }
+
     func setSetting(_ key: String, _ value: SettingValue) {
         settings[key] = value  // 바로 화면에 반영하고, 저장 결과는 새로고침으로 맞춘다
         Task {
@@ -308,9 +402,24 @@ struct UsageRowView: View {
     }
 }
 
+struct PinButton: View {
+    let pinned: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Color.accentColor : .secondary)
+        }
+        .buttonStyle(.borderless)
+        .help(pinned ? L("고정 해제", "Unpin") : L("이 세션을 메뉴에 고정", "Pin this session to the menu"))
+    }
+}
+
 struct PendingCard: View {
     @EnvironmentObject var store: Store
+    let agent: String
     let item: PendingItem
+    var waiting: Int = 1  // 같은 세션에서 기다리는 요청 수 (이것 포함)
     @State private var showAll = false
     @State private var reply = ""
 
@@ -326,9 +435,29 @@ struct PendingCard: View {
                         Text(elapsed(since: created, now: context.date)).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
+                if let session = item.session, !session.isEmpty, item.can_answer {
+                    let pinned = item.pinned ?? false
+                    PinButton(pinned: pinned) {
+                        if pinned { store.unpin(agent: agent, session: session) } else { store.pin(item) }
+                    }
+                }
+                if item.kind == "stop" && item.can_answer {
+                    // 답장 없이 닫는다: 에이전트는 그대로 멈추고, 이 항목과 알림이 사라진다
+                    Button { store.respond(item, "dismiss") } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless).help(L("닫기", "Dismiss")).disabled(store.busy.contains(item.id))
+                }
             }
-            if !item.project.isEmpty {
-                Text(item.project).font(.caption).foregroundStyle(.secondary)
+            if !item.project.isEmpty || waiting > 1 {
+                HStack {
+                    Text(item.project).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if waiting > 1 {
+                        Text(L("이 세션 대기 \(waiting)건 · 처리하면 다음 건", "\(waiting) waiting in this session · next after this"))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
             }
             if !item.body.isEmpty {
                 Text(item.body)
@@ -398,43 +527,262 @@ struct Badge: View {
     }
 }
 
-struct AgentSection: View {
-    let agent: AgentState
-    @State var expanded = false
+/// 에이전트 줄의 아이콘 하나: 대기 요청이거나, 고정한 세션
+/// 아이콘 하나 = 세션 하나. 에이전트는 승인을 한 번에 하나씩만 받으므로, 같은 세션의 여러 요청은
+/// 맨 앞 것(승인 대기 먼저, 오래된 것부터)만 보여주고 나머지는 그것이 처리되면 이어서 올라온다
+enum ChipEntry: Identifiable {
+    case request(PendingItem, pinned: Bool, waiting: Int)
+    case idle(PinState)
+
+    var id: String {
+        switch self {
+        case .request(let item, _, _): return item.session.flatMap { $0.isEmpty ? nil : "session:" + $0 } ?? item.id
+        case .idle(let pin): return pin.id
+        }
+    }
+}
+
+/// 승인 대기 ?(주황), 답장 대기 !(파랑), 고정한 세션이 대기 중이 아니면 -(회색). 고정한 것엔 작은 핀 표시.
+/// 누르면 아래 카드가 그것으로 바뀐다
+struct PendingChip: View {
+    let entry: ChipEntry
+    let selected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        let (symbol, color, pinned, help): (String, Color, Bool, String) = {
+            switch entry {
+            case .request(let item, let pinned, _):
+                let approval = item.kind == "permission"
+                let title = item.title.isEmpty ? (approval ? L("승인 요청", "Permission request") : L("작업 완료", "Task complete")) : item.title
+                return (approval ? "?" : "!", approval ? .orange : .blue, pinned, item.project.isEmpty ? title : "\(title) · \(item.project)")
+            case .idle(let pin):
+                // 알림·요청은 끝났지만 세션이 아직 기다리는 상태면 ?/! 를 유지한다
+                switch pin.status {
+                case "permission": return ("?", .orange, true, L("\(pin.project) · 터미널에서 승인 대기", "\(pin.project) · waiting for approval in the terminal"))
+                case "stop": return ("!", .blue, true, L("\(pin.project) · 다음 지시 대기", "\(pin.project) · waiting for your next message"))
+                default: return ("–", .gray, true, L("\(pin.project) · 진행 중", "\(pin.project) · working"))
+                }
+            }
+        }()
+        Button(action: select) {
+            Text(symbol)
+                .font(.caption.bold().monospaced())
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(color.opacity(selected ? 0.85 : 0.25)))
+                .overlay(Circle().stroke(color, lineWidth: selected ? 0 : 1).opacity(0.6))
+                .overlay(alignment: .topTrailing) {
+                    if pinned {
+                        Image(systemName: "pin.fill").font(.system(size: 6)).offset(x: 2, y: -2)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// + 버튼: 최근 폴더 또는 다른 폴더를 골라 새 터미널에서 에이전트를 실행한다 (시작되면 '!'로 고정)
+struct LaunchButton: View {
+    @EnvironmentObject var store: Store
+    let agent: String
+
+    var body: some View {
+        Menu {
+            let folders = store.state?.recent_folders ?? []
+            if !folders.isEmpty {
+                Section(L("최근 폴더", "Recent folders")) {
+                    ForEach(folders, id: \.self) { folder in
+                        Button((folder as NSString).lastPathComponent + "  —  " + (folder as NSString).abbreviatingWithTildeInPath) {
+                            store.launch(agent: agent, folder: folder)
+                        }
+                    }
+                }
+            }
+            Button(L("다른 폴더…", "Other folder…")) { store.chooseFolderAndLaunch(agent: agent) }
+        } label: {
+            Image(systemName: "plus").font(.caption.bold())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("새 세션", "New session"))
+    }
+}
+
+/// 고정한 세션에 대기 요청이 없을 때의 카드
+struct PinnedCard: View {
+    @EnvironmentObject var store: Store
+    let agent: String
+    let pin: PinState
+    @State private var reply = ""
+
+    private func send() {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        store.send(agent: agent, session: pin.session, text: text)
+        reply = ""
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.bold())
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .foregroundStyle(.secondary)
-                    Text(agent.label).font(.headline)
-                    let approvals = agent.pending.filter { $0.kind == "permission" }.count
-                    let replies = agent.pending.count - approvals
-                    if approvals > 0 { Badge(text: L("승인 대기 \(approvals)", "\(approvals) to approve"), color: .orange) }
-                    if replies > 0 { Badge(text: L("응답 대기 \(replies)", "\(replies) to reply"), color: .blue) }
-                    Spacer()
-                    if !agent.installed {
-                        Text(L("훅 미설치", "Hooks not installed")).font(.caption2).foregroundStyle(.tertiary)
-                    }
-                }
-                .contentShape(Rectangle())
+            HStack(alignment: .firstTextBaseline) {
+                Text(pin.project.isEmpty ? L("고정한 세션", "Pinned session") : pin.project).font(.subheadline.bold())
+                Spacer()
+                PinButton(pinned: true) { store.unpin(agent: agent, session: pin.session) }
             }
-            .buttonStyle(.plain)
-            ForEach(agent.usage, id: \.self) { UsageRowView(row: $0) }
-            if expanded {
-                if agent.pending.isEmpty {
-                    Text(L("대기 중인 요청 없음", "No pending requests")).font(.caption).foregroundStyle(.secondary).padding(.leading, 18)
-                } else {
-                    ForEach(agent.pending) { PendingCard(item: $0) }
+            Text(pin.status == "stop"
+                 ? (pin.can_send == true
+                    ? L("작업을 마치고 다음 지시를 기다려요. 여기서 보내면 그 터미널에 입력돼요.",
+                        "Finished and waiting for your next message. Sending here types it into that terminal.")
+                    : L("작업을 마치고 다음 지시를 기다려요. 이 터미널에는 보낼 수 없어 터미널에서 입력하세요.",
+                        "Finished and waiting for your next message. Type it in the terminal; it can't be sent from here."))
+                 : pin.status == "permission"
+                 ? L("터미널에서 승인을 기다려요.", "Waiting for approval in the terminal.")
+                 : L("진행 중이에요.", "Working."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if pin.status == "stop" && pin.can_send == true {
+                HStack {
+                    TextField(L("다음 지시", "Next instruction"), text: $reply).textFieldStyle(.roundedBorder).onSubmit(send)
+                    Button(L("보내기", "Send"), action: send)
+                        .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .disabled(store.busy.contains(pin.session))
+            }
+            if let bundle = pin.target_bundle, !bundle.isEmpty {
+                HStack {
+                    Spacer()
+                    Button(L("창으로 이동", "Open window")) {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                        }
+                    }
                 }
             }
         }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+/// 에이전트 구역: 이름 옆에 아이콘(고정한 세션 먼저, 그다음 나머지 대기 요청), 아래에 사용량, 그 아래에 고른 것 하나의 카드.
+struct AgentSection: View {
+    let agent: AgentState
+    @State private var selectedID: String?
+
+    private var entries: [ChipEntry] {
+        let byAge = agent.pending.sorted { ($0.created ?? 0) < ($1.created ?? 0) }
+        let ordered = byAge.filter { $0.kind == "permission" } + byAge.filter { $0.kind != "permission" }
+        // 세션별로 묶는다 (세션 정보가 없는 이전 항목은 각자 하나)
+        func key(_ item: PendingItem) -> String { item.session.flatMap { $0.isEmpty ? nil : $0 } ?? "id:" + item.id }
+        var groups: [String: [PendingItem]] = [:]
+        var order: [String] = []
+        for item in ordered {
+            if groups[key(item)] == nil { order.append(key(item)) }
+            groups[key(item), default: []].append(item)
+        }
+        let pins = agent.pins ?? []
+        var result: [ChipEntry] = []
+        var used = Set<String>()
+        for pin in pins {
+            if let group = groups[pin.session], let first = group.first {
+                result.append(.request(first, pinned: true, waiting: group.count))
+                used.insert(pin.session)
+            } else {
+                result.append(.idle(pin))
+            }
+        }
+        for name in order where !used.contains(name) {
+            let group = groups[name] ?? []
+            if let first = group.first { result.append(.request(first, pinned: false, waiting: group.count)) }
+        }
+        return result
+    }
+
+    /// 고른 것이 사라지면 맨 앞 대기 요청을 보여준다 (고정만 된 세션은 눌렀을 때만 보인다)
+    private var current: ChipEntry? {
+        let all = entries
+        if let chosen = all.first(where: { $0.id == selectedID }) { return chosen }
+        return all.first { if case .request = $0 { return true } else { return false } }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(agent.label).font(.headline)
+                let shown = current?.id
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(entries) { entry in
+                            PendingChip(entry: entry, selected: entry.id == shown) {
+                                // 고정 세션 카드는 다시 누르면 닫는다
+                                if case .idle = entry, selectedID == entry.id { selectedID = nil } else { selectedID = entry.id }
+                            }
+                        }
+                        ForEach(agent.starting ?? []) { start in
+                            Text("…")
+                                .font(.caption.bold().monospaced())
+                                .frame(width: 18, height: 18)
+                                .background(Circle().stroke(Color.gray, style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+                                .help(L("\(start.project) · 시작 중", "\(start.project) · starting"))
+                        }
+                    }
+                    .padding(.vertical, 2).padding(.trailing, 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)  // 남는 폭을 차지해 + 를 오른쪽 끝으로 민다
+                if !agent.installed {
+                    Text(L("훅 미설치", "Hooks not installed")).font(.caption2).foregroundStyle(.tertiary).fixedSize()
+                }
+                if agent.can_launch == true {
+                    LaunchButton(agent: agent.id)
+                }
+            }
+            ForEach(agent.usage, id: \.self) { UsageRowView(row: $0) }
+            switch current {
+            case .request(let item, _, let waiting)?:
+                PendingCard(agent: agent.id, item: item, waiting: waiting).id(item.id)  // 바뀌면 입력 중이던 답장·펼침 상태를 비운다
+            case .idle(let pin)?:
+                PinnedCard(agent: agent.id, pin: pin)
+            case nil:
+                EmptyView()
+            }
+        }
         .padding(.vertical, 6)
+    }
+}
+
+/// 글자 설정 한 줄. Enter나 [저장]으로 저장한다
+struct TextSettingRow: View {
+    @EnvironmentObject var store: Store
+    let title: String
+    let key: String
+    @State private var draft = ""
+    @State private var loaded = false
+
+    private var saved: String {
+        if case .string(let value)? = store.settings[key] { return value }
+        return ""
+    }
+
+    var body: some View {
+        HStack {
+            Text(title).font(.callout).frame(width: 90, alignment: .leading)
+            TextField("", text: $draft)
+                .textFieldStyle(.roundedBorder).font(.system(.caption, design: .monospaced))
+                .onSubmit(save)
+            if loaded && draft != saved {
+                Button(L("저장", "Save"), action: save).font(.caption)
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .onAppear { draft = saved; loaded = true }
+        .onChange(of: saved) { value in draft = value }
+    }
+
+    private func save() {
+        guard !draft.trimmingCharacters(in: .whitespaces).isEmpty, draft != saved else { return }
+        store.setSetting(key, .string(draft))
     }
 }
 
@@ -452,8 +800,24 @@ struct SettingsView: View {
     }
 
     private func minutes(_ key: String) -> Binding<Int> {
-        Binding(get: { if case .int(let value)? = store.settings[key] { return value } else { return 30 } },
+        number(key, fallback: 30)
+    }
+
+    private func number(_ key: String, fallback: Int) -> Binding<Int> {
+        Binding(get: { if case .int(let value)? = store.settings[key] { return value } else { return fallback } },
                 set: { store.setSetting(key, .int($0)) })
+    }
+
+    @ViewBuilder
+    private func sizePicker(_ title: String, _ key: String, fallback: [Int], label: @escaping (Int) -> String) -> some View {
+        HStack {
+            Text(title).font(.callout)
+            Spacer()
+            Picker("", selection: number(key, fallback: fallback[0])) {
+                ForEach(store.state?.settings?.choices?[key] ?? fallback, id: \.self) { Text(label($0)).tag($0) }
+            }
+            .labelsHidden().fixedSize()
+        }
     }
 
     private func switchRow(_ title: String, _ key: String) -> some View {
@@ -507,6 +871,15 @@ struct SettingsView: View {
                     .labelsHidden().fixedSize()
                 }
 
+                sizePicker(L("창 너비", "Window width"), "app.width", fallback: [380, 460, 560]) { width in
+                    switch width {
+                    case ..<400: return L("좁게", "Narrow")
+                    case ..<500: return L("보통", "Medium")
+                    default: return L("넓게", "Wide")
+                    }
+                }
+                sizePicker(L("최대 높이", "Maximum height"), "app.max_height", fallback: [480, 620, 800, 1000]) { "\($0) pt" }
+
                 header(L("승인 요청", "Permission requests"))
                 timeout("permission.timeout_minutes")
                 toggle(L("알림 배너 띄우기", "Show notification banner"), "permission.banner",
@@ -522,6 +895,15 @@ struct SettingsView: View {
                        L("켜면 보고 있는 동안엔 메뉴에만 올리고, 다른 앱으로 가면 알림을 띄워요.",
                          "When on, it goes to the menu while you're in the terminal and notifies once you switch apps."))
 
+                header(L("새 세션 (+)", "New session (+)"))
+                TextSettingRow(title: L("터미널 명령", "Terminal command"), key: "launch.terminal")
+                Text(L("{script}: 폴더로 이동해 에이전트를 실행하는 스크립트. {folder} {agent} {command}도 쓸 수 있어요. 기본값은 macOS 터미널.",
+                       "{script}: a script that cd's into the folder and runs the agent. {folder} {agent} {command} also work."))
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                TextSettingRow(title: "Claude", key: "launch.claude.command")
+                TextSettingRow(title: "Codex", key: "launch.codex.command")
+                TextSettingRow(title: "Copilot", key: "launch.copilot.command")
+
                 header(L("에이전트", "Agents"))
                 ForEach(menuAgents, id: \.0) { id, label in
                     switchRow(label, "agents.\(id).enabled")
@@ -535,7 +917,16 @@ struct SettingsView: View {
                     Spacer()
                     Button(L("기본값으로", "Reset to defaults")) { store.resetSettings() }.font(.caption)
                 }
-                .padding(.vertical, 8)
+                .padding(.top, 8)
+
+                Divider().padding(.vertical, 4)
+                HStack {
+                    Text(L("메뉴 막대 앱만 꺼져요. 알림과 승인은 계속 동작해요.", "Only the menu bar app quits. Notifications keep working."))
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(L("MacAgency 종료", "Quit MacAgency")) { NSApplication.shared.terminate(nil) }.font(.caption)
+                }
+                .padding(.bottom, 10)
             }
         }
     }
@@ -550,7 +941,6 @@ struct SettingsView: View {
 
 struct ContentView: View {
     @EnvironmentObject var store: Store
-    var expandAll = false
     @State var showSettings = false
 
     var body: some View {
@@ -587,21 +977,15 @@ struct ContentView: View {
                     }
                     ForEach(Array(agents.enumerated()), id: \.element.id) { index, agent in
                         if index > 0 { Divider() }
-                        AgentSection(agent: agent, expanded: expandAll)
+                        AgentSection(agent: agent)
                     }
                 }
                 .padding(.horizontal, 12)
                 }
             }
-            .frame(maxHeight: 620)
-            Divider()
-            HStack {
-                Spacer()
-                Button(L("종료", "Quit")) { NSApplication.shared.terminate(nil) }.buttonStyle(.borderless).font(.caption)
-            }
-            .padding(8)
+            .frame(maxHeight: CGFloat(store.intSetting("app.max_height", 620)))
         }
-        .frame(width: 380)
+        .frame(width: CGFloat(store.intSetting("app.width", 380)))
         .onAppear { store.menuOpened() }
         .onDisappear { store.menuClosed() }
     }
@@ -624,7 +1008,7 @@ struct MenuLabel: View {
     }
 }
 
-/// --snapshot <png>: 메뉴 내용을 그림으로 저장하고 끝낸다 (화면 확인용). --expand: 모든 에이전트를 펼친다. --settings: 설정 화면.
+/// --snapshot <png>: 메뉴 내용을 그림으로 저장하고 끝낸다 (화면 확인용). --settings: 설정 화면.
 @MainActor
 func snapshotIfRequested(_ store: Store) {
     let args = CommandLine.arguments
@@ -633,8 +1017,7 @@ func snapshotIfRequested(_ store: Store) {
     Task { @MainActor in
         await store.refresh()
         // 실제 창에 띄워 AppKit이 그린 그대로 저장한다 (ImageRenderer는 스크롤·버튼을 그리지 못한다)
-        let host = NSHostingView(rootView: ContentView(expandAll: args.contains("--expand"),
-                                                       showSettings: args.contains("--settings")).environmentObject(store)
+        let host = NSHostingView(rootView: ContentView(showSettings: args.contains("--settings")).environmentObject(store)
             .background(Color(nsColor: .windowBackgroundColor)))
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

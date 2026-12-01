@@ -1,3 +1,8 @@
+import json
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 
 from macagency import hooks, protocol, versions
@@ -91,13 +96,47 @@ class CodexTests(unittest.TestCase):
 
 
 class CopilotTests(unittest.TestCase):
-    def test_notification_only(self):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {"COPILOT_HOME": self.home.name})
+        self.env.start()
+        payload = fixture("copilot", "v1_0", "permissionRequest")
+        self.events = Path(self.home.name) / "session-state" / payload["sessionId"] / "events.jsonl"
+        self.events.parent.mkdir(parents=True)
+        records = [
+            {"type": "user.message", "data": {"content": "이전 요청"}},
+            {"type": "assistant.message", "data": {"content": "이전 답변"}},
+            {"type": "user.message", "data": {"content": "테스트 요청 보내봐"}},
+            {"type": "tool.execution_start", "data": {"toolName": "bash", "arguments": dict(
+                payload["toolInput"], description="Send one test HTTP request")}},
+            {"type": "assistant.message", "data": {"content": "테스트 요청을 보냈어요. 응답: **HTTP 200**."}},
+        ]
+        self.events.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    def tearDown(self):
+        self.env.stop()
+        self.home.cleanup()
+
+    def test_permission_from_real_payload(self):
         wire = copilot.to_request("permissionRequest", fixture("copilot", "v1_0", "permissionRequest"))
         self.assertFalse(wire["wait"])
-        self.assertIn("git status --short", wire["body"])  # 문자열 JSON toolArgs도 읽는다
+        self.assertTrue(wire["body"].startswith("$ curl -sS"))
+        self.assertTrue(wire["subtitle"].startswith("Send one test HTTP request"))  # 세션 기록의 description
         self.assertIsNone(copilot.to_output("permissionRequest", {}, result("allow")))
         with self.assertRaises(PayloadError):
             copilot.to_request("permissionRequest", {"sessionId": "x"})
+
+    def test_documented_tool_args_still_work(self):
+        wire = copilot.to_request("permissionRequest", {"sessionId": "nope", "cwd": "/tmp/p", "toolName": "bash",
+                                                        "toolArgs": json.dumps({"command": "git status --short"})})
+        self.assertIn("git status --short", wire["body"])
+
+    def test_stop_reads_last_message_from_transcript(self):
+        payload = dict(fixture("copilot", "v1_0", "agentStop"), transcriptPath=str(self.events))
+        wire = copilot.to_request("agentStop", payload)
+        self.assertEqual(wire["body"], "테스트 요청을 보냈어요. 응답: HTTP 200.")
+        self.events.write_text(json.dumps({"type": "user.message", "data": {}}) + "\n", encoding="utf-8")
+        self.assertEqual(copilot.to_request("agentStop", payload)["body"], "응답을 마쳤어요.")  # 이전 턴은 안 씀
 
 
 class AntigravityTests(unittest.TestCase):

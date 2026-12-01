@@ -5,16 +5,20 @@
                        다른 도구·스크립트에서 훅 변환기 없이 직접 쓸 수 있는 입구.
   macagency menu-state 메뉴 막대 앱이 그릴 화면 상태(JSON)
   macagency settings [get | set <키> <값> | reset]  사용자 설정 (settings.py)
+  macagency pin add <대기 요청 id> | pin remove <agent> <session>  세션 고정 (pins.py)
+  macagency send <agent> <session> <글>  답장 창이 닫힌 '!' 세션의 터미널에 지시를 입력 (send.py)
+  macagency launch <agent> <폴더>  새 터미널에서 에이전트를 실행하고 시작되면 고정 (launch.py)
   macagency version    macAgency·프로토콜·알림 앱 버전
 """
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from macagency import __version__, client, menu, notifier, protocol, settings  # noqa: E402
+from macagency import __version__, client, launch, menu, notifier, pins, protocol, send, settings  # noqa: E402
 from macagency.model import ProtocolError  # noqa: E402
 
 
@@ -47,6 +51,33 @@ def main(argv) -> int:
             return 2
         print(json.dumps(values, ensure_ascii=False, indent=2))
         return 0
+    if command == "send" and len(argv) == 5:
+        try:
+            print(json.dumps({"sent": send.send(argv[2], argv[3], argv[4])}))
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            print("macagency send: %s" % error, file=sys.stderr)
+            return 1
+        return 0
+    if command == "launch" and len(argv) == 4:
+        try:
+            print(json.dumps(launch.launch(argv[2], argv[3]), ensure_ascii=False))
+        except ValueError as error:
+            print("macagency launch: %s" % error, file=sys.stderr)
+            return 1
+        return 0
+    if command == "pin":
+        try:
+            if argv[2:3] == ["add"] and len(argv) == 4:
+                print(json.dumps(pins.add_from_request(argv[3]), ensure_ascii=False))
+                return 0
+            if argv[2:3] == ["remove"] and len(argv) == 5:
+                print(json.dumps({"removed": pins.remove(argv[3], argv[4])}))
+                return 0
+        except ValueError as error:
+            print("macagency pin: %s" % error, file=sys.stderr)
+            return 1
+        print(__doc__, file=sys.stderr)
+        return 2
     if command == "version":
         print(json.dumps({
             "macagency": __version__,

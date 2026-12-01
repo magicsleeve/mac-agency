@@ -7,12 +7,12 @@ PermissionRequest가 Codex 자체 승인 프롬프트보다 먼저 실행되는�
 대상 앱을 보고 있으면 알림 없이 바로 넘기고(skip), 알림 중 돌아오면 거둔다.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from macagency.i18n import t
 from macagency.model import PayloadError
 from macagency.protocol import v1
-from macagency.text import clip, summarize_tool, title
+from macagency.text import summarize_message, summarize_tool, title
 
 AGENT = "codex"
 NAME = "codex/v0_172"
@@ -28,6 +28,22 @@ EVENTS = {
     "Stop": {"timeout": 1800, "matcher": "*"},
 }
 LABEL = "Codex"
+
+# 알림 없이 세션 상태만 기록하는 이벤트: 세션 시작 → + 버튼으로 연 세션이면 고정, 사용자 지시·도구 실행 끝 → 진행 중
+STATUS_EVENTS = {
+    "SessionStart": {"timeout": 10, "matcher": "*"},  # + 버튼으로 연 세션을 고정 (launch.py)
+    "UserPromptSubmit": {"timeout": 10},
+    "PostToolUse": {"timeout": 10, "matcher": "*"},
+}
+
+
+def to_status(event: str, payload: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not session:
+        return None
+    if event == "SessionStart":
+        return session, "started"
+    return session, "working"
 DECIDABLE = ("Bash", "apply_patch")
 
 
@@ -48,7 +64,7 @@ def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if event == "Stop":
         message = payload.get("last_assistant_message") or t("finished")
         return v1.request(
-            "stop", AGENT, title(LABEL, cwd, t("task_done")), clip(message), subtitle=t("task_done"), actions=["reply"],
+            "stop", AGENT, title(LABEL, cwd, t("task_done")), summarize_message(message), subtitle=t("task_done"), actions=["reply"],
             focus="skip", cancel_on_focus=True, timeout=EVENTS[event]["timeout"] - 60, **common,
         )
     return None

@@ -5,15 +5,18 @@ schema 1:
    "agents": [{"id", "label", "installed": bool, "pending_count": int,
                "usage": [usage 행 (usage.py 참고)],
                "pending": [{"id", "kind", "title", "subtitle", "body", "actions", "created", "project",
-                            "can_answer": bool}]}],
-   "language": "ko" | "en",  (나중에 추가된 필드)
+                            "can_answer": bool, "session", "pinned": bool}],
+               "pins": [{"session", "project", "cwd", "target_bundle", "status": "permission"|"stop"|"none",
+                         "pending_id"}]}],   (session·pinned·pins는 나중에 추가된 필드)
+   "language": "ko" | "en", "recent_folders": [경로],  (나중에 추가된 필드)
+   에이전트마다 "can_launch": bool, "starting": [{"id", "project", "folder", "created"}] (+ 버튼, 나중에 추가)
    "settings": {"schema": 1, "values": {"<키>": 값}, "timeout_choices": [분]}}  (settings.py 참고, 나중에 추가된 필드)
 """
 
 import time
 from typing import Any, Dict, List
 
-from macagency import health, i18n, manifest, pending, settings, usage, versions
+from macagency import health, i18n, launch, manifest, pending, pins, sessions, settings, usage, versions
 
 SCHEMA = 1
 AGENTS = (("claude", "Claude"), ("codex", "Codex"), ("copilot", "Copilot"), ("antigravity", "Antigravity"))
@@ -31,16 +34,24 @@ def _pending_item(entry: Dict[str, Any]) -> Dict[str, Any]:
         "created": entry.get("created"),
         "project": entry.get("project") or "",
         "can_answer": known,
+        "session": entry.get("session") or "",
+        "pinned": False,
     }
 
 
 def build() -> Dict[str, Any]:
     entries = pending.load_pending()
+    sessions.prune()
+    launch.prune()
     installed = manifest.load().get("agents", {})
     agents: List[Dict[str, Any]] = []
     for agent, label in AGENTS:
         mine = [_pending_item(e) for e in entries if e.get("agent") == agent]
-        if not (mine or agent in installed or versions.find_binary(agent)):
+        pinned = pins.for_agent(agent, entries)
+        pinned_sessions = {p["session"] for p in pinned}
+        for item in mine:
+            item["pinned"] = bool(item["session"]) and item["session"] in pinned_sessions
+        if not (mine or pinned or agent in installed or versions.find_binary(agent)):
             continue
         agents.append({
             "id": agent,
@@ -49,6 +60,9 @@ def build() -> Dict[str, Any]:
             "pending_count": len(mine),
             "usage": usage.for_agent(agent),
             "pending": mine,
+            "pins": pinned,
+            "can_launch": agent in launch.AGENTS,
+            "starting": launch.starting(agent) if agent in launch.AGENTS else [],
         })
     return {
         "schema": SCHEMA,
@@ -58,4 +72,5 @@ def build() -> Dict[str, Any]:
         "agents": agents,
         "language": i18n.language(),
         "settings": settings.state(),
+        "recent_folders": launch.recent_folders(),
     }
