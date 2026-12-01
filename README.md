@@ -110,7 +110,8 @@ SwiftUI 앱(`app/MacAgency.swift`). 화면만 그리고, 판단은 `bin/macagenc
   에이전트를 실행하고, 시작되는 동안 `…`를 띄운다. 세션 시작 훅(`SessionStart`/`sessionStart`)이 실행 기록과 연결해
   그 세션을 고정하고 `!`(첫 지시 대기)로 둔다(`macagency/launch.py`). Antigravity는 세션 시작 훅이 없어 + 버튼이 없다.
   터미널 명령 기본값 `open -a Terminal {script}`. 자리표시자 `{script}` `{folder}` `{agent}` `{command}` `{launch}`.
-- 앱 종료는 ⚙ 설정 맨 아래 [MacAgency 종료]. 꺼도 알림·승인은 동작한다.
+- 앱 종료는 ⚙ 설정 맨 아래 [MacAgency 종료]. 꺼도 알림·승인은 동작한다. 다시 켜려면 Spotlight·Launchpad·Finder의
+  응용 프로그램(`~/Applications/MacAgency.app`)에서 MacAgency를 연다. 로그인하면 자동으로 켜진다.
 - 대기열 폴더가 바뀌면 즉시, 메뉴가 열려 있는 동안엔 30초마다 갱신. 닫혀 있을 땐 아무것도 실행하지 않는다.
 - 상단 ⚙: 설정 화면. 바꾸면 다음 요청부터 적용된다(`<상태 폴더>/settings.json`, `bin/macagency settings get|set|reset`).
 
@@ -147,13 +148,13 @@ SwiftUI 앱(`app/MacAgency.swift`). 화면만 그리고, 판단은 `bin/macagenc
 ## 설치
 
 ```sh
-./notifier/build.sh                          # 알림 앱 빌드 (ad-hoc 서명)
-./app/build.sh                               # 메뉴 막대 앱 빌드
+./app/build.sh                               # 메뉴 막대 앱 빌드 (앱 아이콘도 만든다)
+./notifier/build.sh                          # 알림 앱 빌드 (ad-hoc 서명, 앱 아이콘을 가져다 쓴다)
 /usr/bin/python3 -m unittest                 # 테스트
 python3 install.py install --dry-run         # 바뀔 내용 미리보기
 python3 install.py install [--agent codex]   # 설치 (원본은 <파일>.<시각>.bak)
-python3 install.py app install               # 메뉴 막대 앱 로그인 시 자동 실행 + 지금 실행
-python3 install.py app restart               # 재시작 (app/build.sh가 빌드 후 자동으로 부른다)
+python3 install.py app install               # 메뉴 막대 앱을 ~/Applications에 복사 + 로그인 시 자동 실행 + 지금 실행
+python3 install.py app restart               # 다시 복사하고 재시작 (app/build.sh가 빌드 후 자동으로 부른다)
 python3 install.py statusline install        # Claude 사용량 기록 (다른 상태표시줄이 있으면 거부)
 python3 install.py doctor                    # 점검
 python3 install.py uninstall [--agent codex]

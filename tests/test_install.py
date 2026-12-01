@@ -1,7 +1,9 @@
 import json
 import os
+import plistlib
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -138,15 +140,26 @@ class InstallTests(unittest.TestCase):
             binary = install.APP / "Contents/MacOS/MacAgency"
             binary.parent.mkdir(parents=True)
             binary.write_text("", encoding="utf-8")
-            with patch.object(install.subprocess, "run") as run:
+            def fake_ditto(args, **_):  # ditto 대신 복사본 자리만 만든다
+                if args[0] == "/usr/bin/ditto":
+                    Path(args[2], "Contents").mkdir(parents=True, exist_ok=True)
+                    Path(args[2], "Contents/Info.plist").write_bytes(
+                        plistlib.dumps({"CFBundleIdentifier": install.APP_LABEL}))
+                return unittest.mock.DEFAULT
+            with patch.object(install.subprocess, "run", side_effect=fake_ditto) as run:
                 self.assertEqual(install.app("install", True)["status"], "would-write")
                 self.assertEqual(install.app("install", False)["status"], "installed")
                 self.assertEqual(install.app("install", False)["status"], "unchanged")
                 run.return_value.returncode = 0
                 self.assertEqual(install.app("restart", False)["status"], "restarted")
-                self.assertIn(str(binary), install.launch_agent_path().read_text(encoding="utf-8"))
+                # LaunchAgent는 ~/Applications에 복사한 앱을 실행한다 (Spotlight·Launchpad에서도 다시 켤 수 있게)
+                self.assertIn(str(install.installed_app() / "Contents/MacOS/MacAgency"),
+                              install.launch_agent_path().read_text(encoding="utf-8"))
+                self.assertIn(["/usr/bin/ditto", str(install.APP), str(install.installed_app())],
+                              [call.args[0] for call in run.call_args_list])
                 self.assertEqual(install.app("uninstall", False)["status"], "removed")
                 self.assertFalse(install.launch_agent_path().exists())
+                self.assertFalse(install.installed_app().exists())  # 복사한 앱도 지운다
                 self.assertEqual(install.app("restart", False)["status"], "not-installed")
                 commands = [call.args[0][1] for call in run.call_args_list]
                 self.assertIn("bootstrap", commands)

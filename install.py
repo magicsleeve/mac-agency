@@ -17,10 +17,12 @@ import argparse
 import datetime
 import json
 import os
+import plistlib
 import shlex
+import shutil
 import subprocess
-import time
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -303,12 +305,43 @@ APP_LABEL = "com.emuggie.macagency.menubar"
 STATUSLINE = str((ROOT / "bin/macagency-statusline").resolve())
 
 
+def installed_app() -> Path:
+    """Spotlight·Launchpad·Finder에서 찾아 실행할 수 있게 앱을 복사해 두는 곳."""
+    return Path(os.path.expanduser("~/Applications/MacAgency.app"))
+
+
+def _is_our_app(bundle: Path) -> bool:
+    try:
+        with open(str(bundle / "Contents/Info.plist"), "rb") as stream:
+            return plistlib.load(stream).get("CFBundleIdentifier") == APP_LABEL
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return False
+
+
+def _copy_app() -> None:
+    """빌드한 앱을 ~/Applications로 복사한다. 그 자리에 다른 앱이 있으면 덮어쓰지 않는다."""
+    target = installed_app()
+    if target.exists() and not _is_our_app(target):
+        raise ConfigurationError("%s에 다른 앱이 있습니다 — 옮긴 뒤 다시 실행" % target)
+    if target.exists():
+        shutil.rmtree(str(target))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # ditto: 코드 서명·확장 속성을 그대로 복사한다
+    subprocess.run(["/usr/bin/ditto", str(APP), str(target)], capture_output=True, check=True)
+
+
+def _remove_app() -> None:
+    target = installed_app()
+    if target.exists() and _is_our_app(target):
+        shutil.rmtree(str(target))
+
+
 def launch_agent_path() -> Path:
     return Path(os.path.expanduser("~/Library/LaunchAgents/%s.plist" % APP_LABEL))
 
 
 def _launch_agent_plist() -> str:
-    binary = APP / "Contents/MacOS/MacAgency"
+    binary = installed_app() / "Contents/MacOS/MacAgency"
     return """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -339,7 +372,11 @@ def _reload(domain: str, path: Path) -> bool:
 
 
 def app(operation: str, dry_run: bool) -> Dict[str, str]:
-    """메뉴 막대 앱을 로그인 시 자동 실행(LaunchAgent)하고 지금 실행한다. restart: 다시 빌드한 앱으로 재시작."""
+    """메뉴 막대 앱을 ~/Applications에 복사하고, 로그인 시 자동 실행(LaunchAgent)하고, 지금 실행한다.
+
+    restart: 다시 빌드한 앱을 복사하고 재시작한다 (app/build.sh가 부른다).
+    종료한 앱은 Spotlight·Launchpad·Finder의 응용 프로그램에서 MacAgency를 열면 다시 켜진다.
+    """
     path = launch_agent_path()
     domain = "gui/%d" % os.getuid()
     if operation == "restart":
@@ -347,15 +384,17 @@ def app(operation: str, dry_run: bool) -> Dict[str, str]:
             return {"operation": operation, "status": "not-installed", "path": str(path)}
         if dry_run:
             return {"operation": operation, "status": "would-restart", "path": str(path)}
+        _copy_app()
         return {"operation": operation, "status": "restarted" if _reload(domain, path) else "failed", "path": str(path)}
     if operation == "install":
         if not (APP / "Contents/MacOS/MacAgency").exists():
             raise ConfigurationError("앱이 없습니다 — app/build.sh 먼저 실행")
         content = _launch_agent_plist()
-        if path.exists() and path.read_text(encoding="utf-8") == content:
+        if path.exists() and path.read_text(encoding="utf-8") == content and installed_app().exists():
             return {"operation": operation, "status": "unchanged", "path": str(path)}
         if dry_run:
             return {"operation": operation, "status": "would-write", "path": str(path)}
+        _copy_app()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         _reload(domain, path)
@@ -366,6 +405,7 @@ def app(operation: str, dry_run: bool) -> Dict[str, str]:
         return {"operation": operation, "status": "would-remove", "path": str(path)}
     subprocess.run(["/bin/launchctl", "bootout", "%s/%s" % (domain, APP_LABEL)], capture_output=True, check=False)
     path.unlink()
+    _remove_app()
     return {"operation": operation, "status": "removed", "path": str(path)}
 
 
