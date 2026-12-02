@@ -97,6 +97,17 @@ import Testing
         #expect(state["agents"]?.array?.first?["pending"]?.array?.first?["title"] == "명령 실행")
     }
 
+    /// 설정에서 끈 에이전트는 메뉴에서 숨긴다
+    @Test func disabledAgentIsHidden() throws {
+        let box = Sandbox()
+        box.write("home/installed.json", ["schema": 1, "agents": ["claude": ["hook": "claude/v2_1"], "codex": ["hook": "codex/v0_172"]]])
+        func ids() -> [String] { MenuState.build(box.ctx)["agents"]?.array?.compactMap { $0["id"]?.string } ?? [] }
+        #expect(ids().contains("claude"))
+        _ = try UserSettings.set("agents.claude.enabled", "false", box.ctx)
+        #expect(!ids().contains("claude"))
+        #expect(ids().contains("codex"))
+    }
+
     @Test func launchWritesScriptAndRunsTerminalCommand() throws {
         let box = Sandbox()
         let folder = box.base + "/work dir"

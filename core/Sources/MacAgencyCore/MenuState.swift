@@ -29,8 +29,10 @@ public enum MenuState {
         Sessions.prune(ctx)
         Launch.prune(ctx)
         let installed = Manifest.agents(ctx)
+        let values = UserSettings.load(ctx)
         var result: [JSON] = []
-        for (agent, label) in agents {
+        // 설정에서 끈 에이전트는 메뉴에서 숨긴다 (설정 화면에는 남아 다시 켤 수 있다)
+        for (agent, label) in agents where values["agents.\(agent).enabled"]?.bool != false {
             var mine = entries.filter { $0["agent"]?.string == agent }.map(pendingItem)
             let pinned = Pins.forAgent(agent, entries, ctx)
             let pinnedSessions = Set(pinned.compactMap { $0["session"]?.string })
