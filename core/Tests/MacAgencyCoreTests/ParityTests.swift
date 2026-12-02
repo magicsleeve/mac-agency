@@ -88,3 +88,19 @@ extension JSONObject {
     #expect(sameCommand("cd '/w' && ls", "ls"))
     #expect(!sameCommand(nil, "ls"))
 }
+
+/// 서브에이전트의 승인 요청은 훅이 끝나야 터미널 프롬프트가 뜬다: 보고 있으면 바로 넘기고, 돌아오면 거둔다
+@Test func subagentPermissionDoesNotHoldTerminalPrompt() throws {
+    let ctx = Sandbox().ctx
+    var payload: JSONObject = ["session_id": "s1", "cwd": "/tmp/demo", "transcript_path": "/tmp/t.jsonl",
+                               "tool_name": "Bash", "tool_input": ["command": "ls", "description": "목록"]]
+    let main = try #require(try ClaudeV2_1().toRequest("PermissionRequest", payload, ctx))
+    #expect(main["focus"] == "defer")
+    #expect(main["cancel_on_focus"] == false)
+    payload["agent_id"] = "a1"
+    payload["agent_type"] = "Explore"
+    let sub = try #require(try ClaudeV2_1().toRequest("PermissionRequest", payload, ctx))
+    #expect(sub["focus"] == "skip")
+    #expect(sub["cancel_on_focus"] == true)
+    #expect(sub["subtitle"] == "서브에이전트(Explore) · 목록")
+}

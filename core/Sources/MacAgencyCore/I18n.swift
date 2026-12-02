@@ -10,6 +10,7 @@ public enum I18n {
         "task_done": ["ko": "작업 완료", "en": "Task complete"],
         "finished": ["ko": "응답을 마쳤어요.", "en": "Finished responding."],
         "click_to_open": ["ko": " (클릭해서 이동)", "en": " (click to open)"],
+        "subagent": ["ko": "서브에이전트", "en": "Subagent"],
         "answer_question": ["ko": "질문에 답해주세요", "en": "Answer the question"],
         "plan_approval": ["ko": "플랜 승인 요청", "en": "Plan approval request"],
         "always_allow_rule": ["ko": "항상 허용: ", "en": "Always allow: "],

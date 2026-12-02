@@ -113,6 +113,13 @@ public struct ClaudeV2_1: HookModule {
             }
             let suggestions = (payload["permission_suggestions"].flatMap { $0.truthy ? $0.array : nil }) ?? []
             var (subtitle, body) = summary(tool, inp, ctx)
+            // 서브에이전트의 요청은 훅이 끝나야 터미널 프롬프트가 뜬다(메인 에이전트는 동시에 뜬다).
+            // 그래서 Codex처럼 터미널을 보고 있으면 바로 넘기고, 알림을 띄운 뒤 터미널로 돌아오면 거둔다
+            let subagent = payload["agent_id"]?.truthy ?? false
+            if subagent {
+                let type = payload["agent_type"]?.string ?? ""
+                subtitle = I18n.t("subagent", ctx) + (type.isEmpty ? "" : "(\(type))") + " · " + subtitle
+            }
             if !transcript.isEmpty && !(tool == "Bash" && (inp["description"]?.truthy ?? false)) {
                 let intent = Self.turnIntent(transcript)  // Bash 외 도구엔 설명이 없어, 직전에 Claude가 쓴 문장을 붙인다
                 if !intent.isEmpty { body = intent + "\n" + body }
@@ -127,8 +134,8 @@ public struct ClaudeV2_1: HookModule {
             return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
                 ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
                 ("detail", .string(Summary.toolDetail(tool, .object(inp)))),
-                // 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
-                ("focus", "defer"), ("cancel_on_focus", false),
+                // 메인 에이전트: 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
+                ("focus", subagent ? "skip" : "defer"), ("cancel_on_focus", .bool(subagent)),
                 // auto 모드: 분류기가 먼저 허용하면 알림을 띄우지 않는다
                 ("grace", payload["permission_mode"]?.string == "auto" ? 2.0 : 0.0),
                 ("timeout", .double(waitSeconds(event))),
