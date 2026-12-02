@@ -35,8 +35,15 @@ public enum Engine {
         }
     }
 
+    /// 훅이 끝났지만 세션은 아직 기다리는 요청: 시간 초과, 또는 터미널로 넘김(handoff)
+    static func expiredReason(_ request: Request, _ result: HookResult) -> String? {
+        if result.outcome == "timeout" { return "timeout" }
+        if request.handoff && ["target-focused", "returned-to-app"].contains(result.reason) { return "handoff" }
+        return nil
+    }
+
     static func log(_ request: Request, _ result: HookResult, _ ctx: Context) -> HookResult {
-        Sessions.record(request, Sessions.statusAfter(request, result), expired: result.outcome == "timeout", ctx)
+        Sessions.record(request, Sessions.statusAfter(request, result), expired: expiredReason(request, result), ctx)
         Launch.rememberFolder(request.cwd, ctx)  // + 버튼의 최근 폴더 목록
         var record: JSONObject = [
             "agent": .string(request.agent),

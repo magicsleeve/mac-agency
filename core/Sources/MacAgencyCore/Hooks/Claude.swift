@@ -135,7 +135,7 @@ public struct ClaudeV2_1: HookModule {
                 ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
                 ("detail", .string(Summary.toolDetail(tool, .object(inp)))),
                 // 메인 에이전트: 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
-                ("focus", subagent ? "skip" : "defer"), ("cancel_on_focus", .bool(subagent)),
+                ("focus", subagent ? "skip" : "defer"), ("cancel_on_focus", .bool(subagent)), ("handoff", subagent ? true : nil),
                 // auto 모드: 분류기가 먼저 허용하면 알림을 띄우지 않는다
                 ("grace", payload["permission_mode"]?.string == "auto" ? 2.0 : 0.0),
                 ("timeout", .double(waitSeconds(event))),

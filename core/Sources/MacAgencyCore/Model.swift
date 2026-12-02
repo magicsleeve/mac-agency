@@ -39,6 +39,9 @@ public struct Request {
     public var focus = "skip"
     /// 알림이 뜬 뒤 사용자가 대상 앱으로 돌아오면 알림을 거두고 끝낸다
     public var cancelOnFocus = true
+    /// 사용자가 대상 앱(터미널)에 있어서 훅을 끝내면, 요청은 에이전트 자체 프롬프트로 넘어간다.
+    /// 메뉴에는 입력을 막은 카드로 남겨 "터미널에서 답하세요"를 보여 준다 (Claude 서브에이전트)
+    public var handoff = false
     /// false: 알림만 띄우고 기다리지 않는다 (응답을 돌려줄 수 없는 에이전트)
     public var wait = true
     /// 알림을 띄우기 전 유예 시간(초). 자동 승인 분류기 등이 먼저 처리할 기회를 준다

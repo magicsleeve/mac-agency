@@ -7,7 +7,7 @@ public enum ProtocolV1 {
     static let watchTypes = ["claude-transcript": ["tool", "prompt"]]
     static let fields: Set<String> = [
         "protocol", "kind", "agent", "title", "body", "subtitle", "detail", "cwd", "session", "actions", "focus",
-        "cancel_on_focus", "wait", "grace", "timeout", "watch", "log",
+        "cancel_on_focus", "wait", "grace", "timeout", "watch", "log", "handoff",
     ]
 
     /// 훅 변환기용 요청 생성기. 값이 nil(null)인 필드는 넣지 않는다
@@ -70,6 +70,7 @@ public enum ProtocolV1 {
         request.actions = allActions.filter { chosen.contains($0) }
         request.focus = focusText
         request.cancelOnFocus = try boolean(data, "cancel_on_focus", true)
+        request.handoff = try boolean(data, "handoff", false)
         request.wait = try boolean(data, "wait", true)
         request.grace = try number(data, "grace", 0)
         request.timeout = try number(data, "timeout", 1800)

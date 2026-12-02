@@ -123,6 +123,8 @@ struct ExpiredItem: Decodable {
     let at: Double
     let pinned: Bool
     let detail: String?
+    /// timeout: 응답 시간이 지났다, handoff: 터미널에 있어서 에이전트 자체 프롬프트로 넘겼다 (없으면 timeout)
+    let reason: String?
 }
 
 /// + 버튼으로 실행했지만 아직 세션 시작 훅이 오지 않은 것
@@ -748,6 +750,7 @@ struct ExpiredCard: View {
     let agent: String
     let item: ExpiredItem
     var collapse: () -> Void = {}
+    private var handedOff: Bool { item.reason == "handoff" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -784,13 +787,18 @@ struct ExpiredCard: View {
                 }
                 .disabled(true)
             }
-            Label(L("응답 시간이 지났어요 — 창으로 이동해서 답하세요", "Response time ran out — open the window to answer"),
-                  systemImage: "clock.badge.exclamationmark")
-                .font(.caption.bold()).foregroundStyle(.red)
+            if handedOff {
+                Label(L("터미널로 넘겼어요 — 터미널에서 답하세요", "Handed to the terminal — answer it there"), systemImage: "terminal")
+                    .font(.caption.bold()).foregroundStyle(.orange)
+            } else {
+                Label(L("응답 시간이 지났어요 — 창으로 이동해서 답하세요", "Response time ran out — open the window to answer"),
+                      systemImage: "clock.badge.exclamationmark")
+                    .font(.caption.bold()).foregroundStyle(.red)
+            }
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.5), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke((handedOff ? Color.orange : Color.red).opacity(0.5), lineWidth: 1))
     }
 }
 
@@ -852,8 +860,10 @@ struct PendingChip: View {
                 let title = item.title.isEmpty ? (approval ? L("승인 요청", "Permission request") : L("작업 완료", "Task complete")) : item.title
                 return (approval ? "?" : "!", approval ? .orange : .blue, pinned, item.project.isEmpty ? title : "\(title) · \(item.project)")
             case .expired(let item):
-                let suffix = L(" · 응답 시간 초과", " · response time ran out")
-                return (item.kind == "permission" ? "?" : "!", .red, item.pinned, (item.project.isEmpty ? item.title : "\(item.title) · \(item.project)") + suffix)
+                let handedOff = item.reason == "handoff"
+                let suffix = handedOff ? L(" · 터미널에서 답하세요", " · answer in the terminal") : L(" · 응답 시간 초과", " · response time ran out")
+                return (item.kind == "permission" ? "?" : "!", handedOff ? .orange : .red, item.pinned,
+                        (item.project.isEmpty ? item.title : "\(item.title) · \(item.project)") + suffix)
             case .idle(let pin):
                 // 알림·요청은 끝났지만 세션이 아직 기다리는 상태면 ?/! 를 유지한다
                 switch pin.status {

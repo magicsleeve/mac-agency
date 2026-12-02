@@ -34,8 +34,9 @@ public enum Sessions {
         return data
     }
 
-    /// 요청이 끝난 뒤의 세션 상태를 남긴다. expired: 응답을 기다리다 시간이 지났다
-    public static func record(_ request: Request, _ status: String, expired: Bool, _ ctx: Context) {
+    /// 요청이 끝난 뒤의 세션 상태를 남긴다. expired: 훅은 끝났지만 세션이 아직 기다리는 이유
+    /// (timeout: 응답을 기다리다 시간이 지났다, handoff: 터미널에 있어서 에이전트 자체 프롬프트로 넘겼다)
+    public static func record(_ request: Request, _ status: String, expired: String?, _ ctx: Context) {
         guard !request.session.isEmpty else { return }
         let transcriptPath = transcript(request)
         let offset = transcriptPath.flatMap { Files.size($0) }
@@ -47,13 +48,14 @@ public enum Sessions {
             "offset": offset.map { .int($0) } ?? .null,
             "agent_pid": Processes.agentPID(ctx).map { .int($0) } ?? previous["agent_pid"] ?? .null,
         ]
-        if expired && (status == "permission" || status == "stop") {
+        if let expired, status == "permission" || status == "stop" {
             data["expired"] = .object([
                 "kind": .string(request.kind), "title": .string(request.subtitle.isEmpty ? request.title : request.subtitle),
                 "body": .string(request.body), "detail": .string(request.detail),
                 "actions": .array(request.actions.map { .string($0) }), "cwd": .string(request.cwd),
                 "project": .string(request.cwd.isEmpty ? "" : Summary.pathName(request.cwd)),
                 "target_bundle": request.targetBundle.map { .string($0) } ?? .null, "at": .double(Files.now),
+                "reason": .string(expired),
             ])
         }
         try? Files.atomicWrite(path(request.agent, request.session, ctx), JSON.object(data).dumps() + "\n")

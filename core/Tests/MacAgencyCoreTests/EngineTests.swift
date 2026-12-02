@@ -107,3 +107,24 @@ import Testing
         #expect(box.log.suffix(2).map { $0["reason"]?.string } == ["hook-missing", "invalid-json"])
     }
 }
+
+/// 터미널에 있어서 에이전트 자체 프롬프트로 넘긴 요청은 메뉴에 "터미널에서 답하세요" 카드로 남는다
+@Test func handoffIsShownUntilSessionMovesOn() {
+    let box = Sandbox(frontmost: Sandbox.terminal)
+    var asked = request(agent: "claude")
+    asked.handoff = true
+    asked.cancelOnFocus = true
+    let result = Engine.ask(asked, box.ctx)
+    #expect(result.reason == "target-focused")
+    let expired = Sessions.expiredRequests("claude", box.ctx)
+    #expect(expired.count == 1)
+    #expect(expired.first?["reason"] == "handoff")
+    // 승인돼 도구가 실행되면(PostToolUse) 세션이 넘어가 카드가 사라진다
+    Sessions.setStatus("claude", "s1", "working", process: nil, box.ctx)
+    #expect(Sessions.expiredRequests("claude", box.ctx).isEmpty)
+    // handoff가 아닌 요청은 터미널에 있어서 넘겨도 남기지 않는다
+    var plain = request(agent: "claude")
+    plain.session = "s2"
+    _ = Engine.ask(plain, box.ctx)
+    #expect(Sessions.expiredRequests("claude", box.ctx).isEmpty)
+}

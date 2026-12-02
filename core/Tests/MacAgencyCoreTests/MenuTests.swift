@@ -51,7 +51,7 @@ import Testing
         let box = Sandbox()
         var asked = request()
         asked.session = "s-exp"
-        Sessions.record(asked, "permission", expired: true, box.ctx)
+        Sessions.record(asked, "permission", expired: "timeout", box.ctx)
         #expect(Sessions.expiredRequests("codex", box.ctx).map { $0["session"]?.string } == ["s-exp"])
         Sessions.setStatus("codex", "s-exp", "working", process: nil, box.ctx)  // 상태 훅이 기록을 새로 쓴다
         #expect(Sessions.expiredRequests("codex", box.ctx).isEmpty)
