@@ -44,7 +44,6 @@ public enum Engine {
 
     static func log(_ request: Request, _ result: HookResult, _ ctx: Context) -> HookResult {
         Sessions.record(request, Sessions.statusAfter(request, result), expired: expiredReason(request, result), ctx)
-        Launch.rememberFolder(request.cwd, ctx)  // + 버튼의 최근 폴더 목록
         var record: JSONObject = [
             "agent": .string(request.agent),
             "session": .string(request.session.scalarPrefix(8)),
@@ -79,6 +78,10 @@ public enum Engine {
             return log(request, HookResult("skipped", source: "settings", reason: disabled), ctx)
         }
         if request.targetBundle == nil { request.targetBundle = Processes.guessTargetBundle(ctx) }
+        // + 버튼으로 연 세션의 첫 완료(고정 첫 지시에 대한 답): 터미널을 보고 있어도 메뉴에 올려 첫 지시를 받는다
+        if request.kind == "stop" && request.focus == "skip" && Launch.takeGreeting(request.agent, request.session, ctx) {
+            request.focus = "defer"
+        }
         if request.banner && !Notifier.available(ctx) {
             return log(request, HookResult("error", source: "engine", reason: "no-notifier"), ctx)
         }

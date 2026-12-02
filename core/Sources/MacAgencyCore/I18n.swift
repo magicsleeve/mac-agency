@@ -11,6 +11,8 @@ public enum I18n {
         "finished": ["ko": "응답을 마쳤어요.", "en": "Finished responding."],
         "click_to_open": ["ko": " (클릭해서 이동)", "en": " (click to open)"],
         "subagent": ["ko": "서브에이전트", "en": "Subagent"],
+        "launch_greeting": ["ko": "MacAgency 메뉴 막대에서 연 세션입니다. 아직 아무 작업도 하지 말고 '준비됐어요'라고만 답한 뒤 다음 지시를 기다리세요.",
+                            "en": "This session was opened from the MacAgency menu bar. Don't do anything yet: reply only \"Ready\" and wait for my next instruction."],
         "answer_question": ["ko": "질문에 답해주세요", "en": "Answer the question"],
         "plan_approval": ["ko": "플랜 승인 요청", "en": "Plan approval request"],
         "always_allow_rule": ["ko": "항상 허용: ", "en": "Always allow: "],

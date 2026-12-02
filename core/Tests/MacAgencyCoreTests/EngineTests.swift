@@ -128,3 +128,19 @@ import Testing
     _ = Engine.ask(plain, box.ctx)
     #expect(Sessions.expiredRequests("claude", box.ctx).isEmpty)
 }
+
+/// + 버튼의 최근 폴더: 세션을 시작한 작업 공간만. 요청의 cwd(하위 폴더)는 넣지 않는다
+@Test func recentFoldersKeepSessionRoots() throws {
+    let box = Sandbox(frontmost: Sandbox.terminal)
+    let root = box.base + "/proj", sub = root + "/build/out"
+    try FileManager.default.createDirectory(atPath: sub, withIntermediateDirectories: true)
+    let start: JSON = ["session_id": "s1", "cwd": .string(root), "hook_event_name": "SessionStart"]
+    _ = HookRunner.run(hook: "claude/v2_1", event: "SessionStart", input: Data(start.dumps().utf8), box.ctx)
+    var asked = request(agent: "claude")
+    asked.cwd = sub
+    _ = Engine.ask(asked, box.ctx)
+    #expect(Launch.recentFolders(box.ctx) == [root])
+    // 예전에 쌓인 하위 폴더는 목록에서 뺀다
+    box.write("home/recent_folders.json", ["schema": 1, "folders": [.string(sub), .string(root)]])
+    #expect(Launch.recentFolders(box.ctx) == [root])
+}

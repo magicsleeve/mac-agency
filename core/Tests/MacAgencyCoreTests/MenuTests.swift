@@ -117,7 +117,8 @@ import Testing
         let deadline = Date().addingTimeInterval(5)
         while !Files.exists(box.base + "/launched.txt") && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         Thread.sleep(forTimeInterval: 0.1)
-        #expect((try? String(contentsOfFile: box.base + "/launched.txt", encoding: .utf8)) == "codex|codex|\(folder)|")
+        let greeting = I18n.t("launch_greeting", box.ctx)
+        #expect((try? String(contentsOfFile: box.base + "/launched.txt", encoding: .utf8)) == "codex|codex \(shellQuote(greeting))|\(folder)|")
         #expect(Launch.starting("codex", box.ctx).map { $0["id"] } == [record["id"] ?? .null])
         #expect(throws: CommandError.self) { try Launch.launch("antigravity", folder, box.ctx) }
         // 세션 시작 훅이 연결한다
@@ -125,7 +126,11 @@ import Testing
         linked.environment["MACAGENCY_LAUNCH"] = record["id"]?.string
         #expect(Launch.link("codex", "new-session", targetBundle: nil, linked))
         #expect(Pins.load(box.ctx).first?["session"] == "new-session")
-        #expect(Sessions.current("codex", "new-session", box.ctx) == "stop")
+        #expect(Sessions.current("codex", "new-session", box.ctx) == "working")  // 첫 지시에 답하는 중
+        // 그 답의 완료만 한 번, 터미널을 보고 있어도 메뉴에 올린다
+        #expect(Launch.takeGreeting("codex", "new-session", box.ctx))
+        #expect(!Launch.takeGreeting("codex", "new-session", box.ctx))
+        #expect(!Launch.takeGreeting("codex", "other-session", box.ctx))
     }
 }
 
