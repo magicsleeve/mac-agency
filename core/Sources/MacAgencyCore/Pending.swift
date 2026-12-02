@@ -4,7 +4,7 @@ import Foundation
 /// 대기 항목 <id>.json 과 응답 <id>.response 는 모두 "schema" 번호를 가진다.
 public enum Pending {
     public static let schema = 1
-    public static let version = "0.0.1"  // 대기 항목의 "macagency"
+    public static let version = "0.0.2"  // 대기 항목의 "macagency"
     static let responses = ["allow", "always", "deny", "click", "reply", "dismiss"]
     /// 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기
     static let alwaysAllowed = ["click", "dismiss"]
