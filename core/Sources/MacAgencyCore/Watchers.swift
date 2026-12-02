@@ -6,9 +6,47 @@ protocol Watcher {
 }
 
 enum Watchers {
-    static func create(_ watch: Watch?) -> Watcher? {
+    static func create(_ watch: Watch?, _ ctx: Context) -> Watcher? {
         guard let watch, watch.type == "claude-transcript" else { return nil }
-        return ClaudeTranscript(watch.params)
+        return ClaudeTranscript(watch.params, finished: ToolDone.directory(ctx))
+    }
+}
+
+/// 끝난 도구 호출 표시: PostToolUse 훅이 남기고 ClaudeTranscript가 본다.
+/// REPL 안의 명령은 스크립트 전체가 끝나야 transcript에 결과가 남고, 실행 중 감시(1초마다)는 그 사이에 끝난
+/// 짧은 명령을 놓친다. 그 사이 터미널에서 승인해 이미 실행된 요청이 메뉴에 남지 않게 한다.
+/// 파일: <state_home>/tool-done/<세션·도구·입력 해시> (내용: 기록 시각)
+enum ToolDone {
+    static let keepSeconds = 3600.0
+
+    static func directory(_ ctx: Context) -> String { ctx.stateHome + "/tool-done" }
+
+    /// Bash는 명령만 비교한다 (입력의 다른 필드는 훅마다 다를 수 있다)
+    static func key(_ session: String, _ tool: String, _ input: JSON) -> String {
+        let identity = tool == "Bash" ? (input["command"]?.string?.pyStrip ?? "") : input.dumps()
+        return String(Files.sha1Hex(session + "\n" + tool + "\n" + identity).prefix(24))
+    }
+
+    /// PostToolUse가 부른다. 도구 호출마다 오므로, 그 세션에 승인 대기 중인 요청이 있을 때만 남긴다
+    static func mark(_ session: String, _ tool: String, _ input: JSON, _ ctx: Context) {
+        guard !session.isEmpty, !tool.isEmpty,
+              Pending.load(ctx).contains(where: { $0["session"]?.string == session && $0["kind"]?.string == "permission" })
+        else { return }
+        let folder = directory(ctx)
+        for name in listDirectory(folder) {
+            if let mtime = modificationTime(folder + "/" + name), Files.now - mtime > keepSeconds { Files.remove(folder + "/" + name) }
+        }
+        try? Files.atomicWrite(folder + "/" + key(session, tool, input), String(Files.now))
+    }
+
+    /// since 이후에 끝났으면 표시를 지우고 true
+    static func take(_ folder: String, _ key: String, since: Double) -> Bool {
+        let path = folder + "/" + key
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8), let at = Double(text.pyStrip), at >= since else {
+            return false
+        }
+        Files.remove(path)
+        return true
     }
 }
 
@@ -46,8 +84,11 @@ struct ClaudeTranscript: Watcher {
     let command: String?
     var nextCheck = 0.0
     var runningBefore = Set<Int32>()
+    /// ToolDone: 이 요청과 같은 도구 호출이 끝났다는 표시를 찾을 곳과 이름, 감시를 시작한 시각
+    let finished: (folder: String, key: String)?
+    let started = Files.now
 
-    init(_ params: JSONObject) {
+    init(_ params: JSONObject, finished folder: String? = nil) {
         path = params["path"]?.string ?? ""
         mode = params["mode"]?.string ?? ""
         tool = params["tool"]?.string
@@ -55,6 +96,11 @@ struct ClaudeTranscript: Watcher {
         agentPID = params["agent_pid"]?.int.map { Int32($0) }
         let requested = toolInput?["command"]?.string?.pyStrip ?? ""
         command = tool == "Bash" && !requested.isEmpty && agentPID != nil ? requested : nil
+        if let folder, let tool, let toolInput, let session = params["session"]?.string, !session.isEmpty {
+            finished = (folder, ToolDone.key(session, tool, toolInput))
+        } else {
+            finished = nil
+        }
         scan()
         stale = candidates.intersection(done)
         prompted = false
@@ -105,6 +151,8 @@ struct ClaudeTranscript: Watcher {
         if mode == "prompt" { return prompted ? "prompted" : nil }
         let current = candidates.subtracting(stale)
         if !current.isEmpty && current.isSubset(of: done) { return "resolved-elsewhere" }
+        // 터미널에서 승인해 이미 실행이 끝났다 (PostToolUse)
+        if let finished, ToolDone.take(finished.folder, finished.key, since: started) { return "resolved-elsewhere" }
         let now = ProcessInfo.processInfo.systemUptime
         if command != nil && now >= nextCheck {
             nextCheck = now + Self.processInterval

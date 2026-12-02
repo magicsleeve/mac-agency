@@ -123,6 +123,9 @@ public enum HookRunner {
                 } else {
                     // 도구 호출마다 오는 PostToolUse는 가볍게 넘긴다(PID를 찾지 않음)
                     let light = event.lowercased() == "posttooluse"
+                    if light && module.agent == "claude", let tool = payload["tool_name"]?.string, let input = payload["tool_input"] {
+                        ToolDone.mark(update.session, tool, input, ctx)  // 승인 대기 중에 터미널에서 실행된 도구 호출
+                    }
                     Sessions.setStatus(module.agent, update.session, update.status,
                                        process: light ? nil : Processes.agentPID(ctx), ctx)
                 }

@@ -85,7 +85,7 @@ public enum Engine {
             return log(request, HookResult("skipped", source: "engine", reason: "notify-only"), ctx)
         }
 
-        var watcher = Watchers.create(request.watch)
+        var watcher = Watchers.create(request.watch, ctx)
         let started = now
         let deadline = started + request.timeout
         guard let pending = try? PendingRequest(request, ctx) else {

@@ -92,9 +92,12 @@ public struct ClaudeV2_1: HookModule {
         return ""
     }
 
-    func toolWatch(_ transcript: String, _ tool: String, _ inp: JSONObject, _ ctx: Context) -> JSON {
+    func toolWatch(_ transcript: String, _ session: String, _ tool: String, _ inp: JSONObject, _ ctx: Context) -> JSON {
         var watch: JSONObject = ["type": "claude-transcript", "path": .string(transcript), "mode": "tool",
                                  "tool": .string(tool), "input": .object(inp)]
+        // 터미널에서 승인한 명령이 이미 끝났으면 PostToolUse가 남긴 표시로 알아챈다 (ToolDone)
+        if !session.isEmpty { watch["session"] = .string(session) }
+
         // 터미널에서 승인해 명령이 시작되면 바로 알아채도록 (ClaudeTranscript)
         if tool == "Bash", let pid = Processes.agentPID(ctx) { watch["agent_pid"] = .int(pid) }
         return .object(watch)
@@ -129,7 +132,7 @@ public struct ClaudeV2_1: HookModule {
                 // auto 모드: 분류기가 먼저 허용하면 알림을 띄우지 않는다
                 ("grace", payload["permission_mode"]?.string == "auto" ? 2.0 : 0.0),
                 ("timeout", .double(waitSeconds(event))),
-                ("watch", transcript.isEmpty ? nil : toolWatch(transcript, tool, inp, ctx)),
+                ("watch", transcript.isEmpty ? nil : toolWatch(transcript, session, tool, inp, ctx)),
                 ("log", ["hook": .string(name), "tool": .string(tool)]),
                 ("cwd", .string(cwd)), ("session", .string(session)),
             ])

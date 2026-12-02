@@ -33,3 +33,41 @@ import Testing
     #expect(output == "작업 완료\n")
     #expect(Array(output.utf8) == Array("작업 완료\n".utf8))
 }
+
+/// REPL 안의 짧은 명령: 실행 감시가 보기 전에 끝나고 transcript에도 아직 없다. PostToolUse 표시로 알아챈다
+@Test func toolFinishedInTerminalCountsAsAnswered() throws {
+    let sandbox = Sandbox(frontmost: Sandbox.terminal)
+    let ctx = sandbox.ctx
+    let transcript = sandbox.base + "/t.jsonl"
+    FileManager.default.createFile(atPath: transcript, contents: Data())
+    let input: JSON = ["command": "ls", "description": "목록"]
+    let permission: JSON = ["session_id": "s1", "transcript_path": .string(transcript), "cwd": "/tmp/demo",
+                            "tool_name": "Bash", "tool_input": input]
+    // 이전에 같은 명령이 끝난 표시는 새 요청을 끝내지 않는다
+    try Files.atomicWrite(ToolDone.directory(ctx) + "/" + ToolDone.key("s1", "Bash", input), String(Files.now - 5))
+    let finished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        _ = HookRunner.run(hook: "claude/v2_1", event: "PermissionRequest", input: Data(permission.dumps().utf8), ctx)
+        finished.signal()
+    }
+    let deadline = Date().addingTimeInterval(5)
+    while Pending.load(ctx).isEmpty && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    #expect(Pending.load(ctx).count == 1)
+    #expect(finished.wait(timeout: .now() + 1) == .timedOut)
+    // 다른 세션의 같은 명령은 상관없다
+    var other = permission.object!
+    other["session_id"] = "s2"
+    _ = HookRunner.run(hook: "claude/v2_1", event: "PostToolUse", input: Data(JSON.object(other).dumps().utf8), ctx)
+    #expect(finished.wait(timeout: .now() + 1) == .timedOut)
+    _ = HookRunner.run(hook: "claude/v2_1", event: "PostToolUse", input: Data(permission.dumps().utf8), ctx)
+    #expect(finished.wait(timeout: .now() + 3) == .success)
+    #expect(sandbox.log.last?["reason"] == "resolved-elsewhere")
+    #expect(Pending.load(ctx).isEmpty)
+}
+
+/// 대기 중인 요청이 없으면 PostToolUse는 표시를 남기지 않는다 (도구 호출마다 파일이 쌓이지 않게)
+@Test func toolDoneMarksOnlyWhilePending() {
+    let sandbox = Sandbox()
+    ToolDone.mark("s1", "Bash", ["command": "ls"], sandbox.ctx)
+    #expect(listDirectory(ToolDone.directory(sandbox.ctx)).isEmpty)
+}
