@@ -6,7 +6,7 @@
 #   MacAgency.app/Contents/Resources/runtime/          install.py, bin/, macagency/ (훅·엔진, /usr/bin/python3로 실행)
 #   MacAgency.app/Contents/Resources/runtime/notifier/AgentNotifier.app   알림 앱 (universal)
 #
-# 처음 열면 앱이 ~/Applications로 자기를 복사하고 install.py bundle로 훅·자동 실행을 설치한다(app/MacAgency.swift BundleSetup).
+# 처음 열면 앱이 ~/Applications로 자기를 복사하고 install.py bundle로 훅·자동 실행을 설치한다(core/Sources/MacAgencyApp/MacAgency.swift BundleSetup).
 # ad-hoc 서명이라 받은 사람은 처음 한 번 시스템 설정 → 개인정보 보호 및 보안 → [그래도 열기]를 눌러야 한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."

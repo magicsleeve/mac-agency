@@ -34,12 +34,12 @@ public struct ClaudeV2_1: HookModule {
     func summary(_ tool: String, _ inp: JSONObject, _ ctx: Context) -> (String, String) {
         if tool == "AskUserQuestion" {
             let first = inp["questions"]?.array?.first ?? .object([:])
-            return (I18n.t("answer_question", ctx) + I18n.t("click_to_open", ctx), Text.clip(first["question"] ?? ""))
+            return (I18n.t("answer_question", ctx) + I18n.t("click_to_open", ctx), Summary.clip(first["question"] ?? ""))
         }
         if tool == "ExitPlanMode" {
-            return (I18n.t("plan_approval", ctx) + I18n.t("click_to_open", ctx), Text.clip(inp["plan"] ?? ""))
+            return (I18n.t("plan_approval", ctx) + I18n.t("click_to_open", ctx), Summary.clip(inp["plan"] ?? ""))
         }
-        var (subtitle, body) = Text.summarizeTool(tool, .object(inp), ctx)
+        var (subtitle, body) = Summary.summarizeTool(tool, .object(inp), ctx)
         if !Self.yesNoTools.contains(tool) && !tool.hasPrefix("mcp__") { subtitle += I18n.t("click_to_open", ctx) }
         return (subtitle, body)
     }
@@ -86,7 +86,7 @@ public struct ClaudeV2_1: HookModule {
             }
             if record["type"]?.string == "assistant", let blocks = content?.array {
                 let texts = blocks.filter { $0["type"]?.string == "text" }.map { $0["text"]?.string ?? "" }
-                if texts.contains(where: { !$0.pyStrip.isEmpty }) { return Text.headline(texts.joined(separator: "\n"), 100) }
+                if texts.contains(where: { !$0.pyStrip.isEmpty }) { return Summary.headline(texts.joined(separator: "\n"), 100) }
             }
         }
         return ""
@@ -118,12 +118,12 @@ public struct ClaudeV2_1: HookModule {
             if Self.yesNoTools.contains(tool) || tool.hasPrefix("mcp__") {
                 actions = suggestions.isEmpty ? ["allow", "deny"] : ["allow", "always", "deny"]
                 if !suggestions.isEmpty {
-                    body += "\n" + I18n.t("always_allow_rule", ctx) + Text.clip(Self.suggestionText(suggestions), 80)
+                    body += "\n" + I18n.t("always_allow_rule", ctx) + Summary.clip(Self.suggestionText(suggestions), 80)
                 }
             }
-            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
                 ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
-                ("detail", .string(Text.toolDetail(tool, .object(inp)))),
+                ("detail", .string(Summary.toolDetail(tool, .object(inp)))),
                 // 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
                 ("focus", "defer"), ("cancel_on_focus", false),
                 // auto 모드: 분류기가 먼저 허용하면 알림을 띄우지 않는다
@@ -138,9 +138,9 @@ public struct ClaudeV2_1: HookModule {
             var message = (payload["last_assistant_message"].flatMap { $0.truthy ? $0.pythonStr : nil }) ?? ""
             if message.isEmpty { message = Self.lastAssistantText(transcript) }
             if message.isEmpty { message = I18n.t("finished", ctx) }
-            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), Text.summarizeMessage(message), [
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
                 ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
-                ("detail", .string(Text.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
+                ("detail", .string(Summary.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
                 ("timeout", .double(waitSeconds(event))),
                 ("watch", transcript.isEmpty ? nil : ["type": "claude-transcript", "path": .string(transcript), "mode": "prompt"]),
                 ("log", ["hook": .string(name), "stop_hook_active": .bool(payload["stop_hook_active"]?.truthy ?? false)]),

@@ -52,20 +52,20 @@ extension JSONObject {
     let data = try goldenFile("text.json")
     for item in data["texts"]?.array ?? [] {
         let input = item["input"]?.string ?? ""
-        #expect(Text.clip(input) == item["clip"]?.string, "clip \(input)")
-        #expect(Text.clip(input, 10) == item["clip10"]?.string, "clip10 \(input)")
-        #expect(Text.headline(input) == item["headline"]?.string, "headline \(input)")
-        #expect(Text.headline(input, 30) == item["headline30"]?.string, "headline30 \(input)")
-        #expect(Text.summarizeMessage(input) == item["summary"]?.string, "summary \(input)")
-        #expect(Text.fullText(input) == item["full"]?.string, "full \(input)")
-        #expect(Text.fullText(input, 20) == item["full20"]?.string, "full20 \(input)")
+        #expect(Summary.clip(input) == item["clip"]?.string, "clip \(input)")
+        #expect(Summary.clip(input, 10) == item["clip10"]?.string, "clip10 \(input)")
+        #expect(Summary.headline(input) == item["headline"]?.string, "headline \(input)")
+        #expect(Summary.headline(input, 30) == item["headline30"]?.string, "headline30 \(input)")
+        #expect(Summary.summarizeMessage(input) == item["summary"]?.string, "summary \(input)")
+        #expect(Summary.fullText(input) == item["full"]?.string, "full \(input)")
+        #expect(Summary.fullText(input, 20) == item["full20"]?.string, "full20 \(input)")
     }
     for item in data["tools"]?.array ?? [] {
         let tool = item["tool"]?.string ?? ""
         let input = item["input"] ?? .null
-        let (subtitle, body) = Text.summarizeTool(tool, input, parityContext)
+        let (subtitle, body) = Summary.summarizeTool(tool, input, parityContext)
         #expect([JSON.string(subtitle), .string(body)] == item["summary"]?.array, "summary \(tool)")
-        #expect(Text.toolDetail(tool, input) == item["detail"]?.string, "detail \(tool)")
+        #expect(Summary.toolDetail(tool, input) == item["detail"]?.string, "detail \(tool)")
     }
 }
 

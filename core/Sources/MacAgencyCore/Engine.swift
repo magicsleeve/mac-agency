@@ -42,7 +42,7 @@ public enum Engine {
             "agent": .string(request.agent),
             "session": .string(request.session.scalarPrefix(8)),
             "kind": .string(request.kind),
-            "project": .string(request.cwd.isEmpty ? "" : Text.pathName(request.cwd)),
+            "project": .string(request.cwd.isEmpty ? "" : Summary.pathName(request.cwd)),
             "actions": .array(request.actions.map { .string($0) }),
             "outcome": .string(result.outcome),
             "source": .string(result.source),
@@ -68,7 +68,7 @@ public enum Engine {
 
     public static func ask(_ original: Request, _ ctx: Context) -> HookResult {
         var request = original
-        if let disabled = Settings.apply(&request, Settings.load(ctx)) {
+        if let disabled = UserSettings.apply(&request, UserSettings.load(ctx)) {
             return log(request, HookResult("skipped", source: "settings", reason: disabled), ctx)
         }
         if request.targetBundle == nil { request.targetBundle = Processes.guessTargetBundle(ctx) }

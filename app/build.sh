@@ -1,5 +1,5 @@
 #!/bin/bash
-# MacAgency.swift를 MacAgency.app(메뉴 막대 앱)으로 빌드하고 ad-hoc 서명한다.
+# 메뉴 막대 앱(core/Sources/MacAgencyApp, Swift 패키지의 MacAgency 제품)을 MacAgency.app으로 묶고 ad-hoc 서명한다.
 # 저장소에서 쓰는 앱은 이 저장소의 bin/macagency를 실행하므로 저장소 경로를 Info.plist(MacAgencyRoot)에 넣는다.
 #
 # app/package.sh가 쓰는 환경변수:
@@ -17,14 +17,15 @@ APP="$OUT/MacAgency.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 if [ -n "${MACAGENCY_UNIVERSAL:-}" ]; then
-    WORK="$(mktemp -d)"
+    # Command Line Tools만으로는 --arch 여러 개를 못 써서 따로 빌드해 합친다
     for ARCH in arm64 x86_64; do
-        swiftc -O -parse-as-library -target "$ARCH-apple-macos13.0" MacAgency.swift -o "$WORK/$ARCH"
+        (cd "$ROOT/core" && swift build -c release --product MacAgency --triple "$ARCH-apple-macosx13.0" >/dev/null)
     done
-    lipo -create "$WORK/arm64" "$WORK/x86_64" -output "$APP/Contents/MacOS/MacAgency"
-    rm -rf "$WORK"
+    lipo -create "$ROOT/core/.build/arm64-apple-macosx/release/MacAgency" \
+        "$ROOT/core/.build/x86_64-apple-macosx/release/MacAgency" -output "$APP/Contents/MacOS/MacAgency"
 else
-    swiftc -O -parse-as-library MacAgency.swift -o "$APP/Contents/MacOS/MacAgency"
+    (cd "$ROOT/core" && swift build -c release --product MacAgency >/dev/null)
+    cp "$ROOT/core/.build/release/MacAgency" "$APP/Contents/MacOS/MacAgency"
 fi
 
 # 앱 아이콘: 빌드한 앱이 로봇을 그려 주면 icns로 묶는다

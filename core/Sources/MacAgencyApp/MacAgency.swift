@@ -4,6 +4,7 @@
 // 버튼은 `bin/macagency-respond`를 실행한다. 키체인·네트워크에 접근하지 않는다.
 // 대기열 폴더가 바뀌면 즉시, 메뉴가 열려 있는 동안엔 30초마다 다시 읽는다.
 import AppKit
+import MacAgencyCore
 import SwiftUI
 
 // MARK: - menu-state schema 1
@@ -334,19 +335,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-func runPython(_ script: String, _ args: [String]) async -> (Int32, Data) {
+/// 핵심 로직(MacAgencyCore)의 환경. 상태 폴더 등은 Python 쪽과 같은 환경변수를 따른다
+let coreContext = Context(executable: Bundle.main.executablePath ?? CommandLine.arguments[0], root: Paths.root)
+
+/// 핵심 로직을 메인 스레드 밖에서 부른다. 실패하면 false
+func core(_ work: @escaping () throws -> Void) async -> Bool {
     await Task.detached {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = [Paths.root + "/bin/" + script] + args
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return (-1, Data()) }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, data)
+        do { try work(); return true } catch { return false }
     }.value
 }
 
@@ -395,7 +390,7 @@ final class Store: ObservableObject {
 
     func clearWarning(_ warning: DismissableWarning) {
         Task {
-            _ = await runPython("macagency", ["warnings", "clear", warning.key, warning.value])
+            _ = await core { try Health.clear(warning.key, warning.value, coreContext) }
             await refresh()
         }
     }
@@ -412,12 +407,7 @@ final class Store: ObservableObject {
     }
 
     func refresh() async {
-        let (status, data) = await runPython("macagency", ["menu-state"])
-        guard status == 0 else {
-            error = L("상태를 읽지 못했습니다 (macagency menu-state 종료 코드 \(status))",
-                      "Couldn't read state (macagency menu-state exit code \(status))")
-            return
-        }
+        let data = await Task.detached { Data(MacAgencyCore.MenuState.build(coreContext).dumps().utf8) }.value
         do {
             let probe = try JSONDecoder().decode(SchemaProbe.self, from: data)
             guard probe.schema == supportedSchema else {
@@ -455,8 +445,8 @@ final class Store: ObservableObject {
 
     func launch(agent: String, folder: String) {
         Task {
-            let (status, _) = await runPython("macagency", ["launch", agent, folder])
-            if status != 0 { error = L("새 세션을 열지 못했습니다 — 설정의 시작 명령을 확인하세요", "Couldn't start a session — check the launch command in Settings") }
+            let ok = await core { try Launch.launch(agent, folder, coreContext) }
+            if !ok { error = L("새 세션을 열지 못했습니다 — 설정의 시작 명령을 확인하세요", "Couldn't start a session — check the launch command in Settings") }
             await refresh()
         }
     }
@@ -478,30 +468,31 @@ final class Store: ObservableObject {
     /// 답장 창이 닫힌 '!' 세션: 그 세션의 터미널(herdr·Terminal·iTerm)에 직접 입력한다
     func pinExpired(agent: String, session: String) {
         Task {
-            let (status, _) = await runPython("macagency", ["pin", "expired", agent, session])
-            if status != 0 { error = L("고정하지 못했습니다", "Couldn't pin") }
+            let ok = await core { try Pins.addFromExpired(agent, session, coreContext) }
+            if !ok { error = L("고정하지 못했습니다", "Couldn't pin") }
             await refresh()
         }
     }
 
     func clearExpired(agent: String, session: String) {
         Task {
-            _ = await runPython("macagency", ["expired", "clear", agent, session])
+            _ = await core { Sessions.clearExpired(agent, session, coreContext) }
             await refresh()
         }
     }
 
     func pin(_ item: PendingItem) {
         Task {
-            let (status, _) = await runPython("macagency", ["pin", "add", item.id])
-            if status != 0 { error = L("고정하지 못했습니다", "Couldn't pin") }
+            let id = item.id
+            let ok = await core { try Pins.addFromRequest(id, coreContext) }
+            if !ok { error = L("고정하지 못했습니다", "Couldn't pin") }
             await refresh()
         }
     }
 
     func unpin(agent: String, session: String) {
         Task {
-            _ = await runPython("macagency", ["pin", "remove", agent, session])
+            _ = await core { Pins.remove(agent, session, coreContext) }
             await refresh()
         }
     }
@@ -509,26 +500,26 @@ final class Store: ObservableObject {
     func setSetting(_ key: String, _ value: SettingValue) {
         settings[key] = value  // 바로 화면에 반영하고, 저장 결과는 새로고침으로 맞춘다
         Task {
-            let (status, _) = await runPython("macagency", ["settings", "set", key, value.arg])
-            if status != 0 { error = L("설정을 저장하지 못했습니다", "Couldn't save the setting") + " (\(key))" }
+            let text = value.arg
+            let ok = await core { try UserSettings.set(key, text, coreContext) }
+            if !ok { error = L("설정을 저장하지 못했습니다", "Couldn't save the setting") + " (\(key))" }
             await refresh()
         }
     }
 
     func resetSettings() {
         Task {
-            _ = await runPython("macagency", ["settings", "reset"])
+            _ = await core { try UserSettings.reset(coreContext) }
             await refresh()
         }
     }
 
     func respond(_ item: PendingItem, _ action: String, text: String? = nil) {
         busy.insert(item.id)
-        var args = [item.id, action]
-        if let text = text { args += ["--text", text] }
+        let id = item.id
         Task {
-            let (status, _) = await runPython("macagency-respond", args)
-            if status != 0 { error = L("응답하지 못했습니다 — 이미 처리된 요청일 수 있어요", "Couldn't respond — the request may already be handled") }
+            let ok = await core { try Pending.respond(id, action, text: text ?? "", coreContext) }
+            if !ok { error = L("응답하지 못했습니다 — 이미 처리된 요청일 수 있어요", "Couldn't respond — the request may already be handled") }
             busy.remove(item.id)
             await refresh()
         }

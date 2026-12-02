@@ -40,20 +40,20 @@ public struct CodexV0_172: HookModule {
             guard let tool = payload["tool_name"]?.string, !tool.isEmpty, let input = payload["tool_input"] else {
                 throw PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
             }
-            let (subtitle, body) = Text.summarizeTool(tool, input, ctx)
+            let (subtitle, body) = Summary.summarizeTool(tool, input, ctx)
             let actions = Self.decidable.contains(tool) || tool.hasPrefix("mcp__") ? ["allow", "deny"] : []
             log["tool"] = .string(tool)
-            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
                 ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
-                ("detail", .string(Text.toolDetail(tool, input))),
+                ("detail", .string(Summary.toolDetail(tool, input))),
                 ("focus", "skip"), ("cancel_on_focus", true), ("timeout", .double(timeout(event) - 60)),
             ] + common(log))
         }
         if event == "Stop" {
             let message = text(payload, "last_assistant_message").isEmpty ? I18n.t("finished", ctx) : text(payload, "last_assistant_message")
-            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), Text.summarizeMessage(message), [
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
                 ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
-                ("detail", .string(Text.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
+                ("detail", .string(Summary.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
                 ("timeout", .double(timeout(event) - 60)),
             ] + common(log))
         }
@@ -158,10 +158,10 @@ public struct CopilotV1_0: HookModule {
                 let description = Self.toolDescription(Self.eventsPath(payload, ctx), tool, input)
                 if !description.isEmpty { input["description"] = .string(description) }
             }
-            let (subtitle, body) = Text.summarizeTool(tool, .object(input), ctx)
-            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+            let (subtitle, body) = Summary.summarizeTool(tool, .object(input), ctx)
+            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
                 ("subtitle", .string(subtitle + I18n.t("click_to_open", ctx))),
-                ("detail", .string(Text.toolDetail(tool, .object(input)))),
+                ("detail", .string(Summary.toolDetail(tool, .object(input)))),
                 ("log", ["hook": .string(name), "tool": .string(tool)]),
             ] + common)
         }
@@ -169,8 +169,8 @@ public struct CopilotV1_0: HookModule {
             var message = text(payload, "lastAssistantMessage")
             if message.isEmpty { message = Self.lastMessage(Self.eventsPath(payload, ctx)) }
             if message.isEmpty { message = I18n.t("finished", ctx) }
-            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), Text.summarizeMessage(message), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("detail", .string(Text.fullText(message))),
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("detail", .string(Summary.fullText(message))),
                 ("log", ["hook": .string(name)]),
             ] + common)
         }
@@ -209,14 +209,14 @@ public struct AntigravityV1_5: HookModule {
                 throw PayloadError("PreToolUse에 toolCall.name이 없습니다")
             }
             let arguments = call["args"].flatMap { $0.truthy ? $0 : nil } ?? .object([:])
-            let (subtitle, body) = Text.summarizeTool(tool, arguments, ctx)
-            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+            let (subtitle, body) = Summary.summarizeTool(tool, arguments, ctx)
+            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
                 ("subtitle", .string(subtitle)), ("actions", ["allow", "deny"]), ("timeout", 1740),
-                ("detail", .string(Text.toolDetail(tool, arguments))), ("log", ["hook": .string(name), "tool": .string(tool)]),
+                ("detail", .string(Summary.toolDetail(tool, arguments))), ("log", ["hook": .string(name), "tool": .string(tool)]),
             ] + common)
         }
         if event == "Stop" {
-            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), I18n.t("finished", ctx), [
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), I18n.t("finished", ctx), [
                 ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
                 ("timeout", .double(timeout(event) - 60)), ("log", ["hook": .string(name)]),
             ] + common)

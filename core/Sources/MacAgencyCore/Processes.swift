@@ -55,13 +55,14 @@ public enum Processes {
     }
 
     /// 명령을 실행해 출력을 돌려준다 (timeout초가 지나면 끝낸다)
-    static func output(_ executable: String, _ arguments: [String], timeout: Double = 3) -> String {
+    static func output(_ executable: String, _ arguments: [String], timeout: Double = 3, includeErrors: Bool = false,
+                       status: UnsafeMutablePointer<Int32>? = nil) -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = includeErrors ? pipe : FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         do { try process.run() } catch { return "" }
         let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
@@ -69,6 +70,7 @@ public enum Processes {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         timer.cancel()
+        status?.pointee = process.terminationStatus
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -124,10 +126,12 @@ final class Child {
     }
 
     /// captureOutput: stdout을 읽는다(아니면 /dev/null). newSession: 새 세션으로 떼어 낸다 (기다리지 않는 알림)
-    static func spawn(_ path: String, _ arguments: [String], captureOutput: Bool, newSession: Bool = false) -> Child? {
+    static func spawn(_ path: String, _ arguments: [String], captureOutput: Bool, newSession: Bool = false,
+                      directory: String? = nil) -> Child? {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
+        if let directory { posix_spawn_file_actions_addchdir_np(&actions, directory) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
         var fds: [Int32] = [-1, -1]

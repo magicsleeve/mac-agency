@@ -10,6 +10,9 @@ public enum Notifier {
     public static func path(_ ctx: Context) -> String {
         if let configured = ctx.environment["MACAGENCY_NOTIFIER"], !configured.isEmpty { return ctx.expand(configured) }
         let binary = "AgentNotifier.app/Contents/MacOS/AgentNotifier"
+        if let root = ctx.root, FileManager.default.isExecutableFile(atPath: root + "/notifier/" + binary) {
+            return root + "/notifier/" + binary
+        }
         var directory = URL(fileURLWithPath: ctx.executable).resolvingSymlinksInPath().deletingLastPathComponent()
         for _ in 0..<6 {
             for candidate in ["notifier/" + binary, "Resources/runtime/notifier/" + binary, "Helpers/" + binary] {

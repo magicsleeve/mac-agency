@@ -2,7 +2,7 @@ import Foundation
 
 /// 사용자 설정 (Python macagency/settings.py). 파일: <state_home>/settings.json {"schema": 1, "values": {...}}
 /// 모르는 키나 형식이 틀린 값은 무시하고 기본값을 쓴다. 1단계는 읽기(load)와 요청 반영(apply)만 옮겼다.
-public enum Settings {
+public enum UserSettings {
     static let schema = 1
     static let timeoutChoices: [JSON] = [5, 10, 15, 30]
     static let choices: [String: [JSON]] = [
@@ -64,6 +64,60 @@ public enum Settings {
               let stored = data["values"]?.object else { return values }
         for (key, value) in stored.pairs where valid(key, value) { values[key] = value }
         return values
+    }
+
+    /// menu-state에 싣는 형태
+    public static func state(_ ctx: Context) -> JSON {
+        var intChoices = JSONObject()
+        for key in ["permission.timeout_minutes", "stop.timeout_minutes", "app.width", "app.max_height"] {
+            intChoices[key] = .array(choices[key] ?? [])
+        }
+        // Python CHOICES 순서: language, permission, stop, width, height (정수만)
+        return ["schema": .int(schema), "values": .object(load(ctx)), "timeout_choices": .array(timeoutChoices),
+                "language_choices": .array(choices["language"] ?? []), "choices": .object(intChoices),
+                "ranges": ["focus.return_delay_seconds": [.double(0), .double(30)]]]
+    }
+
+    public static func parseValue(_ key: String, _ text: String) throws -> JSON {
+        guard defaults[key] != nil else { throw CommandError("모르는 설정: \(key)") }
+        let value: JSON
+        if let options = choices[key], options[0].isInteger {
+            guard let number = Int(text.pyStrip) else { throw CommandError("\(key)는 숫자여야 합니다") }
+            value = .int(number)
+        } else if numberRanges[key] != nil {
+            guard let number = Double(text.pyStrip) else { throw CommandError("\(key)는 숫자여야 합니다 (예: 2.0)") }
+            value = .double((number * 100).rounded() / 100)
+        } else if choices[key] != nil || textKeys.contains(key) {
+            value = .string(text)
+        } else if text == "true" || text == "false" {
+            value = .bool(text == "true")
+        } else {
+            throw CommandError("\(key)는 true 또는 false여야 합니다")
+        }
+        guard valid(key, value) else {
+            if textKeys.contains(key) { throw CommandError("\(key)는 비어 있지 않은 명령이어야 합니다") }
+            if let (low, high) = numberRanges[key] { throw CommandError("\(key)는 \(pythonFloat(low))~\(pythonFloat(high)) 사이여야 합니다") }
+            let allowed = (choices[key] ?? []).map { $0.pythonStr }.joined(separator: ", ")
+            throw CommandError("\(key)에 쓸 수 없는 값: \(text) (가능: \(allowed))")
+        }
+        return value
+    }
+
+    @discardableResult
+    public static func set(_ key: String, _ text: String, _ ctx: Context) throws -> JSONObject {
+        var values = load(ctx)
+        values[key] = try parseValue(key, text)
+        var changed = JSONObject()
+        for (k, v) in values.pairs where v != defaults[k] { changed[k] = v }
+        let data: JSON = ["schema": .int(schema), "values": .object(changed)]
+        try Files.atomicWrite(path(ctx), data.dumps(indent: 2))
+        return values
+    }
+
+    @discardableResult
+    public static func reset(_ ctx: Context) throws -> JSONObject {
+        try Files.atomicWrite(path(ctx), JSON.object(["schema": .int(schema), "values": .object([:])]).dumps())
+        return defaults
     }
 
     /// 요청에 설정을 반영한다. 요청을 처리하지 않아야 하면 그 이유를 돌려준다

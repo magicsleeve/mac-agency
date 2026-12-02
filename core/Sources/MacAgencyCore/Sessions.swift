@@ -52,7 +52,7 @@ public enum Sessions {
                 "kind": .string(request.kind), "title": .string(request.subtitle.isEmpty ? request.title : request.subtitle),
                 "body": .string(request.body), "detail": .string(request.detail),
                 "actions": .array(request.actions.map { .string($0) }), "cwd": .string(request.cwd),
-                "project": .string(request.cwd.isEmpty ? "" : Text.pathName(request.cwd)),
+                "project": .string(request.cwd.isEmpty ? "" : Summary.pathName(request.cwd)),
                 "target_bundle": request.targetBundle.map { .string($0) } ?? .null, "at": .double(Files.now),
             ])
         }
@@ -75,6 +75,65 @@ public enum Sessions {
             "agent_pid": process.map { .int($0) } ?? previous["agent_pid"] ?? .null,
         ]
         try? Files.atomicWrite(file, JSON.object(data).dumps() + "\n")
+    }
+
+    static let keepSeconds = 7.0 * 86400
+
+    static func files(_ agent: String, _ ctx: Context) -> [String] {
+        let directory = ctx.stateHome + "/sessions"
+        return listDirectory(directory).filter { $0.hasPrefix(agent + "-") && $0.hasSuffix(".json") }.map { directory + "/" + $0 }
+    }
+
+    /// 시간이 지나 끝난 요청 중 세션이 아직 그대로 기다리는 것 (menu-state). 에이전트가 종료됐으면 뺀다
+    public static func expiredRequests(_ agent: String, _ ctx: Context) -> [JSONObject] {
+        var result: [JSONObject] = []
+        for path in files(agent, ctx) {
+            guard let data = Files.readJSON(path)?.object, data["schema"]?.int == schema,
+                  var expired = data["expired"]?.object else { continue }
+            guard let status = data["status"]?.string, ["permission", "stop"].contains(status),
+                  Files.now - (data["updated"]?.double ?? 0) <= keepSeconds else { continue }
+            if let pid = data["agent_pid"], pid.truthy, !Pending.processAlive(pid) { continue }
+            expired["session"] = data["session"] ?? .null
+            result.append(expired)
+        }
+        return result.sorted { ($0["at"]?.double ?? 0) < ($1["at"]?.double ?? 0) }
+    }
+
+    /// 메뉴의 ✕: 시간 초과 표시만 지운다 (세션 상태는 그대로)
+    @discardableResult
+    public static func clearExpired(_ agent: String, _ session: String, _ ctx: Context) -> Bool {
+        var data = read(agent, session, ctx)
+        guard data["expired"] != nil else { return false }
+        data["expired"] = nil
+        do { try Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n") } catch { return false }
+        return true
+    }
+
+    /// permission | stop | working. 기록이 없거나 오래됐으면 working
+    public static func current(_ agent: String, _ session: String, _ ctx: Context) -> String {
+        guard let data = Files.readJSON(path(agent, session, ctx))?.object, data["schema"]?.int == schema else { return "working" }
+        if Files.now - (data["updated"]?.double ?? 0) > keepSeconds { return "working" }
+        let status = data["status"]?.string ?? ""
+        return ["permission", "stop"].contains(status) ? status : "working"
+    }
+
+    /// 그 에이전트 프로세스에서 가장 최근에 기록된 세션 ID
+    public static func findByProcess(_ agent: String, _ process: Int, _ ctx: Context) -> String? {
+        var best: JSONObject?
+        for path in files(agent, ctx) {
+            guard let data = Files.readJSON(path)?.object, data["schema"]?.int == schema, data["agent"]?.string == agent,
+                  data["agent_pid"]?.int == process, data["session"]?.truthy == true else { continue }
+            if best == nil || (data["updated"]?.double ?? 0) > (best?["updated"]?.double ?? 0) { best = data }
+        }
+        return best?["session"]?.string
+    }
+
+    public static func prune(_ ctx: Context) {
+        let directory = ctx.stateHome + "/sessions"
+        for name in listDirectory(directory) where name.hasSuffix(".json") {
+            let file = directory + "/" + name
+            if let mtime = modificationTime(file), Files.now - mtime > keepSeconds { Files.remove(file) }
+        }
     }
 
     /// 기록된 상태, 없으면 fallback
@@ -116,8 +175,56 @@ public enum Pins {
         return pin
     }
 
+    /// 대기 요청이 속한 세션을 고정한다
     @discardableResult
-    static func remove(_ agent: String, _ session: String, _ ctx: Context) -> Bool {
+    public static func addFromRequest(_ id: String, _ ctx: Context) throws -> JSONObject {
+        guard let entry = Pending.find(id, ctx) else { throw CommandError("대기 중인 요청을 찾을 수 없습니다.") }
+        guard let session = entry["session"]?.string, !session.isEmpty else {
+            throw CommandError("세션 정보가 없는 요청입니다 (이전 버전 훅).")
+        }
+        return add(entry["agent"]?.string ?? "", session, project: entry.truthyString("project") ?? "",
+                   cwd: entry.truthyString("cwd") ?? "", targetBundle: entry["target_bundle"]?.string, ctx)
+    }
+
+    /// 시간이 지난 요청 카드에서 그 세션을 고정한다
+    @discardableResult
+    public static func addFromExpired(_ agent: String, _ session: String, _ ctx: Context) throws -> JSONObject {
+        guard let found = Sessions.expiredRequests(agent, ctx).first(where: { $0["session"]?.string == session }) else {
+            throw CommandError("시간이 지난 요청을 찾을 수 없습니다.")
+        }
+        return add(agent, session, project: found.truthyString("project") ?? "", cwd: found.truthyString("cwd") ?? "",
+                   targetBundle: found["target_bundle"]?.string, ctx)
+    }
+
+    /// menu-state용: 고정한 세션과 지금 상태. 승인 대기가 있으면 그것을, 없으면 답장 대기를 가리킨다
+    public static func forAgent(_ agent: String, _ entries: [JSONObject], _ ctx: Context) -> [JSONObject] {
+        var result: [JSONObject] = []
+        for pin in load(ctx) where pin["agent"]?.string == agent {
+            let session = pin["session"]?.string ?? ""
+            let mine = entries.enumerated()
+                .filter { $0.element["agent"]?.string == agent && $0.element["session"]?.string == session }
+                .sorted {
+                    let a = ($0.element["kind"]?.string != "permission", $0.element["created"]?.double ?? 0)
+                    let b = ($1.element["kind"]?.string != "permission", $1.element["created"]?.double ?? 0)
+                    if a.0 != b.0 { return !a.0 }
+                    return a.1 == b.1 ? $0.offset < $1.offset : a.1 < b.1
+                }.map { $0.element }
+            let status: JSON
+            if let first = mine.first {
+                status = first["kind"] ?? .null
+            } else {
+                let current = Sessions.current(agent, session, ctx)
+                status = .string(["permission", "stop"].contains(current) ? current : "none")
+            }
+            result.append(["session": .string(session), "project": .string(pin.truthyString("project") ?? ""),
+                           "cwd": .string(pin.truthyString("cwd") ?? ""), "target_bundle": pin["target_bundle"] ?? .null,
+                           "status": status, "pending_id": mine.first?["id"] ?? .null])
+        }
+        return result
+    }
+
+    @discardableResult
+    public static func remove(_ agent: String, _ session: String, _ ctx: Context) -> Bool {
         let pins = load(ctx)
         let kept = pins.filter { !($0["agent"]?.string == agent && $0["session"]?.string == session) }
         if kept.count != pins.count { save(kept, ctx) }
@@ -129,6 +236,76 @@ public enum Pins {
 public enum Launch {
     static let schema = 1
     static let recentLimit = 10
+    public static let agents = ["claude", "codex", "copilot"]  // 세션 시작 훅이 있는 에이전트만 (Antigravity는 없음)
+    static let startingSeconds = 120.0  // 이 시간 안에 시작 훅이 오지 않으면 "시작 중" 표시를 거둔다
+    static let keepSeconds = 7.0 * 86400
+
+    static func directory(_ ctx: Context) -> String { ctx.stateHome + "/launches" }
+
+    static func script(_ folder: String, _ id: String, _ command: String, _ ctx: Context) -> String {
+        [
+            "#!/bin/sh",
+            "# MacAgency 새 세션. 실행 기록: \(recordPath(id, ctx))",
+            "cd \(shellQuote(folder)) || exit 1",
+            "export MACAGENCY_LAUNCH=\(id)",
+            // 로그인·대화형 셸이어야 사용자의 PATH(nvm, brew 등)가 잡힌다
+            "exec \"${SHELL:-/bin/zsh}\" -lic \(shellQuote(command))",
+            "",
+        ].joined(separator: "\n")
+    }
+
+    /// 새 터미널에서 에이전트를 실행한다. 세션 시작 훅이 link()로 그 세션을 고정한다
+    @discardableResult
+    public static func launch(_ agent: String, _ folder: String, _ ctx: Context) throws -> JSONObject {
+        guard agents.contains(agent) else { throw CommandError("새 세션을 지원하지 않는 에이전트: \(agent)") }
+        let folder = ctx.expand(folder)
+        guard Files.isDirectory(folder) else { throw CommandError("폴더가 없습니다: \(folder)") }
+        let values = UserSettings.load(ctx)
+        let command = values["launch.\(agent).command"]?.string ?? agent
+        let id = Files.newID()
+        let scriptPath = directory(ctx) + "/\(id).command"
+        try Files.atomicWrite(scriptPath, script(folder, id, command, ctx))
+        chmod(scriptPath, 0o700)
+        let record: JSONObject = ["schema": .int(schema), "id": .string(id), "agent": .string(agent), "folder": .string(folder),
+                                  "project": .string(Summary.pathName(folder)), "created": .double(Files.now), "session": .null]
+        try Files.atomicWrite(recordPath(id, ctx), JSON.object(record).dumps() + "\n")
+        rememberFolder(folder, ctx)
+        let fields = ["script": scriptPath, "folder": folder, "agent": agent, "command": command, "launch": id]
+        var line = values["launch.terminal"]?.string ?? "open -a Terminal {script}"
+        // 자리표시자를 한 번에 바꾼다 (바꾼 값 안의 {…}는 다시 바꾸지 않는다)
+        let pattern = try NSRegularExpression(pattern: "\\{(script|folder|agent|command|launch)\\}")
+        var output = ""
+        var last = line.startIndex
+        for match in pattern.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+            guard let whole = Range(match.range, in: line), let name = Range(match.range(at: 1), in: line) else { continue }
+            output += line[last..<whole.lowerBound] + shellQuote(fields[String(line[name])] ?? "")
+            last = whole.upperBound
+        }
+        line = output + line[last...]
+        _ = Child.spawn("/bin/sh", ["-c", line], captureOutput: false, newSession: true, directory: folder)
+        return record
+    }
+
+    /// 아직 세션 시작 훅이 오지 않은 실행 (메뉴의 '…' 아이콘)
+    public static func starting(_ agent: String, now: Double? = nil, _ ctx: Context) -> [JSONObject] {
+        let now = now ?? Files.now
+        var found: [JSONObject] = []
+        for name in listDirectory(directory(ctx)).filter({ $0.hasSuffix(".json") }).sorted() {
+            guard let record = load(String(name.dropLast(5)), ctx), record["agent"]?.string == agent,
+                  !(record["session"]?.truthy ?? false), now - (record["created"]?.double ?? 0) < startingSeconds else { continue }
+            found.append(["id": record["id"] ?? .null, "project": .string(record.truthyString("project") ?? ""),
+                          "folder": record["folder"] ?? .null, "created": record["created"] ?? .null])
+        }
+        return found
+    }
+
+    public static func prune(now: Double? = nil, _ ctx: Context) {
+        let now = now ?? Files.now
+        for name in listDirectory(directory(ctx)) {
+            let file = directory(ctx) + "/" + name
+            if let mtime = modificationTime(file), now - mtime > keepSeconds { Files.remove(file) }
+        }
+    }
 
     static func recordPath(_ id: String, _ ctx: Context) -> String { ctx.stateHome + "/launches/\(id).json" }
 
@@ -171,6 +348,12 @@ public enum Launch {
 
 /// 결과를 JSON lines로 남긴다 (Python macagency/logs.py). 메뉴 막대가 최근 결과와 오류를 읽는다.
 public enum Logs {
+    /// 최근 기록 (끝 maxBytes에서 limit줄)
+    public static func tail(limit: Int = 50, maxBytes: Int = 32 * 1024, _ ctx: Context) -> [JSONObject] {
+        guard let lines = Files.tailLines(ctx.logFile, maxBytes: maxBytes) else { return [] }
+        return lines.suffix(limit).compactMap { (try? JSON.parse($0))?.object }
+    }
+
     public static func write(_ record: JSONObject, _ ctx: Context) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

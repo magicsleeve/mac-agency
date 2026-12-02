@@ -20,6 +20,40 @@ public enum I18n {
         "edit_file": ["ko": "파일 수정", "en": "Edit file"],
         "web_fetch": ["ko": "웹 페이지 가져오기", "en": "Fetch web page"],
         "web_search": ["ko": "웹 검색", "en": "Web search"],
+        // 사용량
+        "usage": ["ko": "사용량", "en": "Usage"],
+        "window_session": ["ko": "세션", "en": "Session"],
+        "window_weekly": ["ko": "주간", "en": "Weekly"],
+        "window_30d": ["ko": "30일", "en": "30 days"],
+        "window_hours": ["ko": "{hours}시간", "en": "{hours}h"],
+        "premium_requests": ["ko": "프리미엄 요청", "en": "Premium requests"],
+        "this_month": ["ko": "이번 달 {count}회", "en": "{count} this month"],
+        "no_local_limit": ["ko": "한도는 로컬 기록에 없어요", "en": "The limit isn't recorded locally"],
+        "chat_quota": ["ko": "채팅", "en": "Chat"],
+        "quota_left": ["ko": "{remaining}/{total} 남음", "en": "{remaining} of {total} left"],
+        "gh_quota_loading": ["ko": "GitHub에서 한도를 가져오는 중…", "en": "Fetching limits from GitHub…"],
+        "gh_quota_gh_missing": ["ko": "gh(GitHub CLI)가 없어 한도를 가져올 수 없어요", "en": "Install gh (GitHub CLI) to show limits"],
+        "gh_quota_login_needed": ["ko": "gh에 github.com 로그인이 필요해요 (gh auth login)", "en": "Log in to github.com in gh (gh auth login)"],
+        "gh_quota_failed": ["ko": "GitHub에서 한도를 가져오지 못했어요", "en": "Couldn't fetch limits from GitHub"],
+        "statusline_needed": ["ko": "상태표시줄 연결 필요 (install.py statusline install)",
+                              "en": "Status line not connected (install.py statusline install)"],
+        "no_usage_yet": ["ko": "아직 사용량 정보가 없어요", "en": "No usage data yet"],
+        "no_codex_sessions": ["ko": "Codex 세션 기록이 없어요", "en": "No Codex session logs"],
+        "usage_unavailable": ["ko": "로컬 기록에 사용량이 없어 표시할 수 없어요", "en": "Usage isn't available from local files"],
+        "read_failed": ["ko": "읽기 실패: {error}", "en": "Failed to read: {error}"],
+        // 상태 점검
+        "notifier_missing": ["ko": "알림 앱이 없습니다 — notifier/build.sh 실행", "en": "Notifier app missing — run notifier/build.sh"],
+        "manifest_unknown": ["ko": "설치 기록 형식을 모릅니다 — install.py install 다시 실행",
+                             "en": "Unknown install record format — rerun install.py install"],
+        "hook_missing": ["ko": "{agent}: 변환기 {hook}가 없습니다 — install.py install 다시 실행",
+                         "en": "{agent}: hook module {hook} is missing — rerun install.py install"],
+        "protocol_unsupported": ["ko": "{agent}: 변환기가 쓰는 프로토콜 v{version}를 지원하지 않습니다",
+                                 "en": "{agent}: protocol v{version} used by the hook module is not supported"],
+        "binary_missing": ["ko": "{agent}: 실행 파일이 없어졌습니다", "en": "{agent}: executable is gone"],
+        "agent_update_out_of_range": ["ko": "{agent} {version}로 업데이트됨 — 변환기 {hook} 범위 밖, install.py install 다시 실행",
+                                      "en": "{agent} updated to {version}, outside {hook}'s range — rerun install.py install"],
+        "installed_by_other_version": ["ko": "MacAgency {version} 기준으로 설치됨 — install.py install 다시 실행",
+                                       "en": "Installed by MacAgency {version} — rerun install.py install"],
     ]
 
     /// macOS 선호 언어 중 처음 나오는 ko/en (없으면 en). 테스트는 MACAGENCY_LANG
@@ -39,12 +73,14 @@ public enum I18n {
     }
 
     public static func language(_ ctx: Context, settings: JSONObject? = nil) -> String {
-        let chosen = (settings ?? Settings.load(ctx))["language"]?.string ?? "auto"
+        let chosen = (settings ?? UserSettings.load(ctx))["language"]?.string ?? "auto"
         return languages.contains(chosen) ? chosen : systemLanguage(ctx)
     }
 
-    public static func t(_ key: String, _ ctx: Context) -> String {
+    public static func t(_ key: String, _ ctx: Context, lang: String? = nil, _ params: [String: String] = [:]) -> String {
         guard let entry = messages[key] else { return key }
-        return entry[language(ctx)] ?? entry[fallback] ?? key
+        var text = entry[lang ?? language(ctx)] ?? entry[fallback] ?? key
+        for (name, value) in params { text = text.replacingOccurrences(of: "{\(name)}", with: value) }
+        return text
     }
 }

@@ -7,13 +7,18 @@ public struct Context {
     public var home: String
     /// 실행 파일 경로 (알림 앱 위치를 찾는 데 쓴다)
     public var executable: String
+    /// 저장소 또는 내려받은 앱의 runtime 폴더 (메뉴 막대 앱이 안다). 알림 앱을 여기서 먼저 찾는다
+    public var root: String?
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment,
-                home: String = NSHomeDirectory(),
-                executable: String = CommandLine.arguments.first ?? "") {
+                home: String? = nil,
+                executable: String = CommandLine.arguments.first ?? "",
+                root: String? = nil) {
         self.environment = environment
-        self.home = home
+        // Python os.path.expanduser처럼 HOME을 따른다
+        self.home = home ?? environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
         self.executable = executable
+        self.root = root
     }
 
     func expand(_ path: String) -> String {
