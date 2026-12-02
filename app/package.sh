@@ -2,6 +2,7 @@
 # 내려받아 쓰는 앱을 만든다: dist/MacAgency.app, dist/MacAgency-<버전>.zip
 #
 #   MacAgency.app/Contents/MacOS/MacAgency             메뉴 막대 앱 (universal)
+#   MacAgency.app/Contents/MacOS/macagency-hook        에이전트 훅 (Swift, universal)
 #   MacAgency.app/Contents/Resources/runtime/          install.py, bin/, macagency/ (훅·엔진, /usr/bin/python3로 실행)
 #   MacAgency.app/Contents/Resources/runtime/notifier/AgentNotifier.app   알림 앱 (universal)
 #
@@ -18,6 +19,9 @@ RUNTIME="$APP/Contents/Resources/runtime"
 rm -rf "$DIST"
 mkdir -p "$DIST"
 MACAGENCY_OUT="$DIST" MACAGENCY_BUNDLE=1 MACAGENCY_UNIVERSAL=1 ./app/build.sh
+
+# Swift 훅: 에이전트가 도구를 쓸 때마다 실행되므로 Python 대신 이것을 등록한다 (install.py SWIFT_HOOK)
+MACAGENCY_UNIVERSAL=1 MACAGENCY_OUT="$APP/Contents/MacOS/macagency-hook" ./core/build.sh
 
 mkdir -p "$RUNTIME/notifier"
 cp install.py "$RUNTIME/"

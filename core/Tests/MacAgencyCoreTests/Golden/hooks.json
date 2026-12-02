@@ -1,0 +1,1455 @@
+[
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "hook_event_name": "PermissionRequest",
+   "session_id": "claude-session-123",
+   "cwd": "/tmp/project",
+   "transcript_path": "/tmp/claude.jsonl",
+   "permission_mode": "default",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "git status --short",
+    "description": "Check working tree"
+   },
+   "permission_suggestions": [
+    {
+     "type": "addRules",
+     "rules": [
+      {
+       "toolName": "Bash",
+       "ruleContent": "git status:*"
+      }
+     ],
+     "behavior": "allow",
+     "destination": "localSettings"
+    }
+   ]
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · project",
+   "body": "$ git status --short\n항상 허용: Bash(git status:*)",
+   "subtitle": "Check working tree",
+   "actions": [
+    "allow",
+    "always",
+    "deny"
+   ],
+   "detail": "$ git status --short",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 0.0,
+   "timeout": 1840,
+   "watch": {
+    "type": "claude-transcript",
+    "path": "/tmp/claude.jsonl",
+    "mode": "tool",
+    "tool": "Bash",
+    "input": {
+     "command": "git status --short",
+     "description": "Check working tree"
+    }
+   },
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "Bash"
+   },
+   "cwd": "/tmp/project",
+   "session": "claude-session-123"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow",
+      "updatedPermissions": [
+       {
+        "type": "addRules",
+        "rules": [
+         {
+          "toolName": "Bash",
+          "ruleContent": "git status:*"
+         }
+        ],
+        "behavior": "allow",
+        "destination": "localSettings"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "s1",
+   "cwd": "/w/proj",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "어느 쪽으로 할까요?\n  A 또는 B"
+     }
+    ]
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · proj",
+   "body": "어느 쪽으로 할까요? A 또는 B",
+   "subtitle": "질문에 답해주세요 (클릭해서 이동)",
+   "actions": [],
+   "detail": "{\n  \"questions\": [\n    {\n      \"question\": \"어느 쪽으로 할까요?\\n  A 또는 B\"\n    }\n  ]\n}",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 0.0,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "AskUserQuestion"
+   },
+   "cwd": "/w/proj",
+   "session": "s1"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "s1",
+   "cwd": "/w/proj",
+   "tool_name": "ExitPlanMode",
+   "tool_input": {
+    "plan": "1. 고친다\n2. 테스트"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · proj",
+   "body": "1. 고친다 2. 테스트",
+   "subtitle": "플랜 승인 요청 (클릭해서 이동)",
+   "actions": [],
+   "detail": "{\n  \"plan\": \"1. 고친다\\n2. 테스트\"\n}",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 0.0,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "ExitPlanMode"
+   },
+   "cwd": "/w/proj",
+   "session": "s1"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "s1",
+   "cwd": "/w/proj",
+   "tool_name": "mcp__github__create_issue",
+   "tool_input": {
+    "title": "버그",
+    "labels": [
+     "a",
+     "b"
+    ],
+    "n": 1.5,
+    "ok": true,
+    "none": null
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · proj",
+   "body": "{\"title\": \"버그\", \"labels\": [\"a\", \"b\"], \"n\": 1.5, \"ok\": true, \"none\": null}",
+   "subtitle": "MCP github · create_issue",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "detail": "{\n  \"title\": \"버그\",\n  \"labels\": [\n    \"a\",\n    \"b\"\n  ],\n  \"n\": 1.5,\n  \"ok\": true,\n  \"none\": null\n}",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 0.0,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "mcp__github__create_issue"
+   },
+   "cwd": "/w/proj",
+   "session": "s1"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "s1",
+   "cwd": "/w/proj",
+   "tool_name": "Edit",
+   "permission_mode": "auto",
+   "tool_input": {
+    "file_path": "/Users/tester/w/a.py",
+    "old_string": "x",
+    "new_string": "y"
+   },
+   "permission_suggestions": [
+    {
+     "type": "addRules",
+     "rules": [
+      {
+       "toolName": "Edit"
+      },
+      {
+       "toolName": "Bash",
+       "ruleContent": "ls:*"
+      }
+     ]
+    }
+   ]
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · proj",
+   "body": "~/w/a.py\n항상 허용: Edit, Bash(ls:*)",
+   "subtitle": "파일 수정",
+   "actions": [
+    "allow",
+    "always",
+    "deny"
+   ],
+   "detail": "{\n  \"file_path\": \"/Users/tester/w/a.py\",\n  \"old_string\": \"x\",\n  \"new_string\": \"y\"\n}",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 2.0,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "Edit"
+   },
+   "cwd": "/w/proj",
+   "session": "s1"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow",
+      "updatedPermissions": [
+       {
+        "type": "addRules",
+        "rules": [
+         {
+          "toolName": "Edit"
+         },
+         {
+          "toolName": "Bash",
+          "ruleContent": "ls:*"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "s1",
+   "cwd": "/w/proj",
+   "tool_name": "Task",
+   "tool_input": {
+    "prompt": "조사"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · proj",
+   "body": "{\"prompt\": \"조사\"}",
+   "subtitle": "Task (클릭해서 이동)",
+   "actions": [],
+   "detail": "{\n  \"prompt\": \"조사\"\n}",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 0.0,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "Task"
+   },
+   "cwd": "/w/proj",
+   "session": "s1"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "s1",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "rm -rf build",
+    "description": "빌드 폴더 지우기"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "claude",
+   "title": "Claude · 권한 요청",
+   "body": "$ rm -rf build",
+   "subtitle": "빌드 폴더 지우기",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "detail": "$ rm -rf build",
+   "focus": "defer",
+   "cancel_on_focus": false,
+   "grace": 0.0,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "tool": "Bash"
+   },
+   "cwd": "",
+   "session": "s1"
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "Stop",
+  "payload": {
+   "hook_event_name": "Stop",
+   "session_id": "claude-session-123",
+   "cwd": "/tmp/project",
+   "transcript_path": "/tmp/claude.jsonl",
+   "stop_hook_active": false,
+   "last_assistant_message": "작업을 마쳤습니다."
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "stop",
+   "agent": "claude",
+   "title": "Claude · project",
+   "body": "작업을 마쳤습니다.",
+   "subtitle": "작업 완료",
+   "actions": [
+    "reply"
+   ],
+   "detail": "작업을 마쳤습니다.",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1840,
+   "watch": {
+    "type": "claude-transcript",
+    "path": "/tmp/claude.jsonl",
+    "mode": "prompt"
+   },
+   "log": {
+    "hook": "claude/v2_1",
+    "stop_hook_active": false
+   },
+   "cwd": "/tmp/project",
+   "session": "claude-session-123"
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   {
+    "decision": "block",
+    "reason": "다음 지시\n둘째 줄"
+   },
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "Stop",
+  "payload": {
+   "session_id": "s2",
+   "cwd": "/w/p",
+   "last_assistant_message": "## 정리\n\n- **첫째**: 고쳤어요. 그리고 길게 이어지는 설명이 여기에 있어요.\n```\ncode\n```\n| a | b |\n끝."
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "stop",
+   "agent": "claude",
+   "title": "Claude · p",
+   "body": "정리\n- **첫째**: 고쳤어요. 그리고 길게 이어지는 설명이 여기에 있어요. ``` code ``` | a | b | 끝.",
+   "subtitle": "작업 완료",
+   "actions": [
+    "reply"
+   ],
+   "detail": "## 정리\n\n- **첫째**: 고쳤어요. 그리고 길게 이어지는 설명이 여기에 있어요.\n```\ncode\n```\n| a | b |\n끝.",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "stop_hook_active": false
+   },
+   "cwd": "/w/p",
+   "session": "s2"
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   {
+    "decision": "block",
+    "reason": "다음 지시\n둘째 줄"
+   },
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "Stop",
+  "payload": {
+   "session_id": "s2",
+   "cwd": "/w/p",
+   "stop_hook_active": true
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "stop",
+   "agent": "claude",
+   "title": "Claude · p",
+   "body": "응답을 마쳤어요.",
+   "subtitle": "작업 완료",
+   "actions": [
+    "reply"
+   ],
+   "detail": "응답을 마쳤어요.",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1840,
+   "log": {
+    "hook": "claude/v2_1",
+    "stop_hook_active": true
+   },
+   "cwd": "/w/p",
+   "session": "s2"
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   {
+    "decision": "block",
+    "reason": "다음 지시\n둘째 줄"
+   },
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "SessionStart",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "started"
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "SessionStart",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "UserPromptSubmit",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "working"
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "UserPromptSubmit",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PostToolUse",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "working"
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "PostToolUse",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "SessionEnd",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "ended"
+  ]
+ },
+ {
+  "hook": "claude/v2_1",
+  "event": "SessionEnd",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "PermissionRequest",
+  "payload": {
+   "hook_event_name": "PermissionRequest",
+   "session_id": "codex-session-456",
+   "cwd": "/tmp/project",
+   "transcript_path": "/tmp/codex.jsonl",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "git status --short",
+    "description": "Check working tree"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "codex",
+   "title": "Codex · project",
+   "body": "$ git status --short",
+   "subtitle": "Check working tree",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "detail": "$ git status --short",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1740,
+   "cwd": "/tmp/project",
+   "session": "codex-session-456",
+   "log": {
+    "hook": "codex/v0_172",
+    "tool": "Bash"
+   }
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   null,
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "c1",
+   "cwd": "/w/x",
+   "tool_name": "apply_patch",
+   "tool_input": {
+    "path": "src/a.rs"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "codex",
+   "title": "Codex · x",
+   "body": "src/a.rs",
+   "subtitle": "파일 수정",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "detail": "{\n  \"path\": \"src/a.rs\"\n}",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1740,
+   "cwd": "/w/x",
+   "session": "c1",
+   "log": {
+    "hook": "codex/v0_172",
+    "tool": "apply_patch"
+   }
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   null,
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "c1",
+   "cwd": "/w/x",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": [
+     "git",
+     "push"
+    ],
+    "justification": "원격에 올리기"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "codex",
+   "title": "Codex · x",
+   "body": "$ git push",
+   "subtitle": "원격에 올리기",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "detail": "$ git push",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1740,
+   "cwd": "/w/x",
+   "session": "c1",
+   "log": {
+    "hook": "codex/v0_172",
+    "tool": "Bash"
+   }
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   null,
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "PermissionRequest",
+  "payload": {
+   "session_id": "c1",
+   "cwd": "/w/x",
+   "tool_name": "WebSearch",
+   "tool_input": {
+    "query": "swift testing"
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "codex",
+   "title": "Codex · x",
+   "body": "swift testing",
+   "subtitle": "웹 검색",
+   "actions": [],
+   "detail": "{\n  \"query\": \"swift testing\"\n}",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1740,
+   "cwd": "/w/x",
+   "session": "c1",
+   "log": {
+    "hook": "codex/v0_172",
+    "tool": "WebSearch"
+   }
+  },
+  "outputs": [
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "allow"
+     }
+    }
+   },
+   null,
+   {
+    "hookSpecificOutput": {
+     "hookEventName": "PermissionRequest",
+     "decision": {
+      "behavior": "deny",
+      "message": "사용자가 알림에서 거부했습니다."
+     }
+    }
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "Stop",
+  "payload": {
+   "hook_event_name": "Stop",
+   "session_id": "codex-session-456",
+   "cwd": "/tmp/project",
+   "transcript_path": "/tmp/codex.jsonl",
+   "last_assistant_message": "완료했습니다."
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "stop",
+   "agent": "codex",
+   "title": "Codex · project",
+   "body": "완료했습니다.",
+   "subtitle": "작업 완료",
+   "actions": [
+    "reply"
+   ],
+   "detail": "완료했습니다.",
+   "focus": "skip",
+   "cancel_on_focus": true,
+   "timeout": 1740,
+   "cwd": "/tmp/project",
+   "session": "codex-session-456",
+   "log": {
+    "hook": "codex/v0_172"
+   }
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   {
+    "decision": "block",
+    "reason": "다음 지시\n둘째 줄"
+   },
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "SessionStart",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "started"
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "SessionStart",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "UserPromptSubmit",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "working"
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "UserPromptSubmit",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "PostToolUse",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "working"
+  ]
+ },
+ {
+  "hook": "codex/v0_172",
+  "event": "PostToolUse",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "permissionRequest",
+  "payload": {
+   "hookName": "permissionRequest",
+   "sessionId": "d330adb4-597a-4e6b-bfd3-01b09068c6d7",
+   "timestamp": 1796109860488,
+   "cwd": "/tmp/project",
+   "toolName": "bash",
+   "toolInput": {
+    "command": "curl -sS -o /dev/null -w 'HTTP %{http_code}\\n' https://example.com"
+   },
+   "permissionSuggestions": []
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "copilot",
+   "title": "Copilot · project",
+   "body": "$ curl -sS -o /dev/null -w 'HTTP %{http_code}\\n' https://example.com",
+   "subtitle": "명령 실행 (클릭해서 이동)",
+   "detail": "$ curl -sS -o /dev/null -w 'HTTP %{http_code}\\n' https://example.com",
+   "log": {
+    "hook": "copilot/v1_0",
+    "tool": "bash"
+   },
+   "cwd": "/tmp/project",
+   "session": "d330adb4-597a-4e6b-bfd3-01b09068c6d7",
+   "focus": "skip",
+   "wait": false
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "permissionRequest",
+  "payload": {
+   "sessionId": "p1",
+   "cwd": "/w/y",
+   "toolName": "bash",
+   "toolArgs": "{\"command\": \"ls -la\"}"
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "copilot",
+   "title": "Copilot · y",
+   "body": "$ ls -la",
+   "subtitle": "명령 실행 (클릭해서 이동)",
+   "detail": "$ ls -la",
+   "log": {
+    "hook": "copilot/v1_0",
+    "tool": "bash"
+   },
+   "cwd": "/w/y",
+   "session": "p1",
+   "focus": "skip",
+   "wait": false
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "agentStop",
+  "payload": {
+   "sessionId": "d330adb4-597a-4e6b-bfd3-01b09068c6d7",
+   "timestamp": 1796109878968,
+   "cwd": "/tmp/project",
+   "transcriptPath": "/tmp/copilot/session-state/d330adb4-597a-4e6b-bfd3-01b09068c6d7/events.jsonl",
+   "stopReason": "end_turn",
+   "stop_hook_active": false
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "stop",
+   "agent": "copilot",
+   "title": "Copilot · project",
+   "body": "응답을 마쳤어요.",
+   "subtitle": "작업 완료",
+   "detail": "응답을 마쳤어요.",
+   "log": {
+    "hook": "copilot/v1_0"
+   },
+   "cwd": "/tmp/project",
+   "session": "d330adb4-597a-4e6b-bfd3-01b09068c6d7",
+   "focus": "skip",
+   "wait": false
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "sessionStart",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "started"
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "sessionStart",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "userPromptSubmitted",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "working"
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "userPromptSubmitted",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "postToolUse",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "working"
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "postToolUse",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "sessionEnd",
+  "payload": {
+   "session_id": "x",
+   "sessionId": "x"
+  },
+  "status": [
+   "x",
+   "ended"
+  ]
+ },
+ {
+  "hook": "copilot/v1_0",
+  "event": "sessionEnd",
+  "payload": {},
+  "status": null
+ },
+ {
+  "hook": "antigravity/v1_5",
+  "event": "Stop",
+  "payload": {
+   "conversationId": "agy-conversation-000",
+   "workspacePaths": [
+    "/tmp/project"
+   ],
+   "transcriptPath": "/tmp/agy.jsonl",
+   "fullyIdle": true
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "stop",
+   "agent": "antigravity",
+   "title": "Antigravity · project",
+   "body": "응답을 마쳤어요.",
+   "subtitle": "작업 완료",
+   "actions": [
+    "reply"
+   ],
+   "timeout": 1740,
+   "log": {
+    "hook": "antigravity/v1_5"
+   },
+   "cwd": "/tmp/project",
+   "session": "agy-conversation-000",
+   "focus": "skip",
+   "cancel_on_focus": true
+  },
+  "outputs": [
+   null,
+   null,
+   null,
+   {
+    "decision": "continue",
+    "reason": "다음 지시\n둘째 줄"
+   },
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "antigravity/v1_5",
+  "event": "PreToolUse",
+  "payload": {
+   "conversationId": "agy-conversation-000",
+   "workspacePaths": [
+    "/tmp/project"
+   ],
+   "transcriptPath": "/tmp/agy.jsonl",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "git status --short",
+     "Cwd": "/tmp/project"
+    }
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "antigravity",
+   "title": "Antigravity · project",
+   "body": "$ git status --short",
+   "subtitle": "명령 실행",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "timeout": 1740,
+   "detail": "$ git status --short",
+   "log": {
+    "hook": "antigravity/v1_5",
+    "tool": "run_command"
+   },
+   "cwd": "/tmp/project",
+   "session": "agy-conversation-000",
+   "focus": "skip",
+   "cancel_on_focus": true
+  },
+  "outputs": [
+   {
+    "decision": "auto_approve"
+   },
+   null,
+   {
+    "decision": "deny",
+    "reason": "사용자가 알림에서 거부했습니다."
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ {
+  "hook": "antigravity/v1_5",
+  "event": "PreToolUse",
+  "payload": {
+   "conversationId": "g1",
+   "workspacePaths": [
+    "/w/z"
+   ],
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "make"
+    }
+   }
+  },
+  "request": {
+   "protocol": 1,
+   "kind": "permission",
+   "agent": "antigravity",
+   "title": "Antigravity · z",
+   "body": "$ make",
+   "subtitle": "명령 실행",
+   "actions": [
+    "allow",
+    "deny"
+   ],
+   "timeout": 1740,
+   "detail": "$ make",
+   "log": {
+    "hook": "antigravity/v1_5",
+    "tool": "run_command"
+   },
+   "cwd": "/w/z",
+   "session": "g1",
+   "focus": "skip",
+   "cancel_on_focus": true
+  },
+  "outputs": [
+   {
+    "decision": "auto_approve"
+   },
+   null,
+   {
+    "decision": "deny",
+    "reason": "사용자가 알림에서 거부했습니다."
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+]

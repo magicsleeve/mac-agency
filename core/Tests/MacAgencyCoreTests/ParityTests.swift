@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import MacAgencyCore
+
+/// Python 구현(tests/parity/make_golden.py)이 만든 기대값과 같은 결과를 내는지 본다.
+let golden = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Golden")
+
+func goldenFile(_ name: String) throws -> JSON {
+    try JSON.parse(Data(contentsOf: golden.appendingPathComponent(name)))
+}
+
+/// make_golden.py와 같은 환경
+let parityContext = Context(environment: ["MACAGENCY_LANG": "ko", "MACAGENCY_FRONTMOST": "",
+                                          "MACAGENCY_HOME": "/nonexistent/macagency", "COPILOT_HOME": "/nonexistent/copilot"],
+                            home: "/Users/tester", executable: "/nonexistent/macagency-hook")
+
+extension JSONObject {
+    func dumps() -> String { JSON.object(self).dumps() }
+}
+
+@Test func hookRequestsAndOutputsMatchPython() throws {
+    let cases = try goldenFile("hooks.json").array ?? []
+    #expect(cases.count > 20)
+    let results = ["allow", "always", "deny", "reply", "reply", "click", "dismissed", "timeout", "cancelled"]
+    let texts = ["", "", "", "  다음 지시\n둘째 줄 ", "  ", "", "", "", ""]
+    for item in cases {
+        let hook = item["hook"]?.string ?? ""
+        let event = item["event"]?.string ?? ""
+        let payload = item["payload"]?.object ?? [:]
+        let module = try #require(Hooks.load(hook), "\(hook)")
+        let label = "\(hook) \(event) \(payload.dumps())"
+        if let status = item["status"] {
+            let update = module.toStatus(event, payload)
+            let actual: JSON = update.map { [.string($0.session), .string($0.status)] } ?? .null
+            #expect(actual == status, "\(label)")
+            continue
+        }
+        let wire = try module.toRequest(event, payload, parityContext)
+        #expect((wire ?? .null) == (item["request"] ?? .null),
+                "\(label)\nswift:  \((wire ?? .null).dumps())\npython: \((item["request"] ?? .null).dumps())")
+        if let wire { _ = try ProtocolV1.decode(wire) }  // 변환기 출력이 프로토콜에 맞는지
+        for (index, expected) in (item["outputs"]?.array ?? []).enumerated() {
+            let result: JSONObject = ["protocol": 1, "outcome": .string(results[index]), "text": .string(texts[index]),
+                                      "source": "notification", "reason": ""]
+            let output = module.toOutput(event, payload, result, parityContext) ?? .null
+            #expect(output == expected, "\(label) \(results[index])")
+        }
+    }
+}
+
+@Test func textHelpersMatchPython() throws {
+    let data = try goldenFile("text.json")
+    for item in data["texts"]?.array ?? [] {
+        let input = item["input"]?.string ?? ""
+        #expect(Text.clip(input) == item["clip"]?.string, "clip \(input)")
+        #expect(Text.clip(input, 10) == item["clip10"]?.string, "clip10 \(input)")
+        #expect(Text.headline(input) == item["headline"]?.string, "headline \(input)")
+        #expect(Text.headline(input, 30) == item["headline30"]?.string, "headline30 \(input)")
+        #expect(Text.summarizeMessage(input) == item["summary"]?.string, "summary \(input)")
+        #expect(Text.fullText(input) == item["full"]?.string, "full \(input)")
+        #expect(Text.fullText(input, 20) == item["full20"]?.string, "full20 \(input)")
+    }
+    for item in data["tools"]?.array ?? [] {
+        let tool = item["tool"]?.string ?? ""
+        let input = item["input"] ?? .null
+        let (subtitle, body) = Text.summarizeTool(tool, input, parityContext)
+        #expect([JSON.string(subtitle), .string(body)] == item["summary"]?.array, "summary \(tool)")
+        #expect(Text.toolDetail(tool, input) == item["detail"]?.string, "detail \(tool)")
+    }
+}
+
+@Test func jsonRoundTripsLikePython() throws {
+    let esc = "\\" + "u"
+    let text = "{\"b\": 1, \"a\": [1.5, true, null, \"x\\n\\\"y\(esc)00e9\(esc)d83d\(esc)de00\"], \"c\": {}, \"d\": [], \"e\": 1e-05, \"f\": 10.0}"
+    let value = try JSON.parse(text)
+    #expect(value.object?.keys == ["b", "a", "c", "d", "e", "f"])
+    #expect(value.dumps() == "{\"b\": 1, \"a\": [1.5, true, null, \"x\\n\\\"yé😀\"], \"c\": {}, \"d\": [], \"e\": 1e-05, \"f\": 10.0}")
+    #expect(try JSON.parse("{\"a\": 1}") == JSON.parse("{\"a\": 1.0}"))
+    #expect(try JSON.parse("{\"a\": 1, \"b\": 2}") == JSON.parse("{\"b\": 2, \"a\": 1}"))
+    #expect(throws: JSONParseError.self) { try JSON.parse("{") }
+}
+
+@Test func evaluatedCommandUnquotesClaudeShell() {
+    let line = #"/bin/zsh -c source x || true && eval 'python3 -c "print(['"'"'ps'"'"'])"' < /dev/null && pwd -P >| /tmp/c"#
+    #expect(evaluatedCommand(line) == #"python3 -c "print(['ps'])""#)
+    #expect(evaluatedCommand("/bin/zsh -c ls") == nil)
+    #expect(sameCommand("cd '/w' && ls", "ls"))
+    #expect(!sameCommand(nil, "ls"))
+}

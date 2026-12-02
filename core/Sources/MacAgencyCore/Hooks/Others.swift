@@ -1,0 +1,237 @@
+import Foundation
+
+/// payload[key]가 참(Python truthy)인 문자열이면 그 값, 아니면 ""
+func text(_ payload: JSONObject, _ key: String) -> String {
+    guard let value = payload[key], value.truthy else { return "" }
+    return value.pythonStr
+}
+
+/// Codex CLI 0.172 훅 변환기 (Python macagency/hooks/codex/v0_172.py).
+/// PermissionRequest가 Codex 자체 승인 프롬프트보다 먼저 실행되는지 확인되지 않아,
+/// 대상 앱을 보고 있으면 알림 없이 바로 넘기고(skip), 알림 중 돌아오면 거둔다.
+public struct CodexV0_172: HookModule {
+    public let agent = "codex"
+    public let name = "codex/v0_172"
+    public let minVersion = "0.172"
+    public let maxVersion: String? = "1.0"
+    public let verified = "0.172.0"
+    public let configPath = "~/.codex/hooks.json"
+    public let layout = "grouped"
+    public let events = [("PermissionRequest", EventSpec(1800, matcher: "*")), ("Stop", EventSpec(1800, matcher: "*"))]
+    public let statusEvents = [("SessionStart", EventSpec(10, matcher: "*")), ("UserPromptSubmit", EventSpec(10)),
+                               ("PostToolUse", EventSpec(10, matcher: "*"))]
+    let label = "Codex"
+    static let decidable = ["Bash", "apply_patch"]
+
+    public init() {}
+
+    public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
+        guard let session = payload["session_id"]?.string, !session.isEmpty else { return nil }
+        return (session, event == "SessionStart" ? "started" : "working")
+    }
+
+    public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
+        let cwd = text(payload, "cwd")
+        var log: JSONObject = ["hook": .string(name)]
+        let common: (JSONObject) -> [(String, JSON?)] = { log in
+            [("cwd", .string(cwd)), ("session", .string(text(payload, "session_id"))), ("log", .object(log))]
+        }
+        if event == "PermissionRequest" {
+            guard let tool = payload["tool_name"]?.string, !tool.isEmpty, let input = payload["tool_input"] else {
+                throw PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
+            }
+            let (subtitle, body) = Text.summarizeTool(tool, input, ctx)
+            let actions = Self.decidable.contains(tool) || tool.hasPrefix("mcp__") ? ["allow", "deny"] : []
+            log["tool"] = .string(tool)
+            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+                ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
+                ("detail", .string(Text.toolDetail(tool, input))),
+                ("focus", "skip"), ("cancel_on_focus", true), ("timeout", .double(timeout(event) - 60)),
+            ] + common(log))
+        }
+        if event == "Stop" {
+            let message = text(payload, "last_assistant_message").isEmpty ? I18n.t("finished", ctx) : text(payload, "last_assistant_message")
+            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), Text.summarizeMessage(message), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
+                ("detail", .string(Text.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
+                ("timeout", .double(timeout(event) - 60)),
+            ] + common(log))
+        }
+        return nil
+    }
+
+    public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
+        let outcome = result["outcome"]?.string ?? ""
+        if event == "PermissionRequest" && (outcome == "allow" || outcome == "deny") {
+            var decision: JSONObject = ["behavior": .string(outcome)]
+            if outcome == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
+            return ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": .object(decision)]]
+        }
+        let reply = (result["text"]?.string ?? "").pyStrip
+        if event == "Stop" && outcome == "reply" && !reply.isEmpty { return ["decision": "block", "reason": .string(reply)] }
+        return nil
+    }
+}
+
+/// GitHub Copilot CLI 1.0.x 훅 변환기 (알림 전용, Python macagency/hooks/copilot/v1_0.py).
+/// 결정 응답 형식이 문서화돼 있지 않아 알림만 띄우고 기다리지 않는다.
+public struct CopilotV1_0: HookModule {
+    public let agent = "copilot"
+    public let name = "copilot/v1_0"
+    public let minVersion = "1.0"
+    public let maxVersion: String? = "2.0"
+    public let verified = "1.0.117"
+    public let configPath = "~/.copilot/hooks/macagency.json"
+    public let layout = "flat"
+    public let events = [("permissionRequest", EventSpec(30)), ("agentStop", EventSpec(30))]
+    public let statusEvents = [("sessionStart", EventSpec(10)), ("userPromptSubmitted", EventSpec(10)),
+                               ("postToolUse", EventSpec(10)), ("sessionEnd", EventSpec(10))]
+    let label = "Copilot"
+    static let tailBytes = 256 * 1024
+
+    public init() {}
+
+    public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
+        guard let session = payload["sessionId"]?.string, !session.isEmpty else { return nil }
+        if event == "sessionStart" { return (session, "started") }
+        return (session, event == "sessionEnd" ? "ended" : "working")
+    }
+
+    static func arguments(_ value: JSON?) -> JSON? {
+        if let text = value?.string { return (try? JSON.parse(text)) ?? value }  // toolArgs가 JSON 문자열로 올 수 있다
+        return value
+    }
+
+    static func eventsPath(_ payload: JSONObject, _ ctx: Context) -> String {
+        if let path = payload["transcriptPath"]?.string, !path.isEmpty { return path }
+        guard let session = payload["sessionId"]?.string, !session.isEmpty, !session.contains("/"), !session.hasPrefix(".") else {
+            return ""
+        }
+        let home = ctx.environment["COPILOT_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? ctx.home + "/.copilot"
+        return home + "/session-state/\(session)/events.jsonl"
+    }
+
+    /// 이번 사용자 메시지 이후의 기록을 최근 것부터
+    static func thisTurn(_ path: String) -> [(String?, JSONObject)] {
+        guard let lines = Files.tailLines(path, maxBytes: tailBytes) else { return [] }
+        var records: [(String?, JSONObject)] = []
+        for line in lines.reversed() {
+            guard let record = (try? JSON.parse(line))?.object else { continue }
+            if record["type"]?.string == "user.message" { break }
+            records.append((record["type"]?.string, record["data"].flatMap { $0.truthy ? $0.object : nil } ?? [:]))
+        }
+        return records
+    }
+
+    /// 같은 도구·같은 입력으로 시작된 실행 기록의 description
+    static func toolDescription(_ path: String, _ tool: String, _ input: JSONObject) -> String {
+        guard !path.isEmpty else { return "" }
+        for (kind, data) in thisTurn(path) {
+            guard kind == "tool.execution_start", data["toolName"]?.string == tool, let arguments = data["arguments"]?.object else {
+                continue
+            }
+            if input.pairs.allSatisfy({ key, value in (arguments[key] ?? .null) == value }) {
+                return arguments["description"].flatMap { $0.truthy ? $0.pythonStr : nil } ?? ""
+            }
+        }
+        return ""
+    }
+
+    static func lastMessage(_ path: String) -> String {
+        guard !path.isEmpty else { return "" }
+        for (kind, data) in thisTurn(path) {
+            if kind == "assistant.message", let content = data["content"]?.string, !content.pyStrip.isEmpty { return content }
+        }
+        return ""
+    }
+
+    public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
+        let cwd = text(payload, "cwd")
+        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(text(payload, "sessionId"))),
+                                         ("focus", "skip"), ("wait", false)]
+        if event == "permissionRequest" {
+            guard let tool = payload["toolName"]?.string, !tool.isEmpty else { throw PayloadError("permissionRequest에 toolName이 없습니다") }
+            // 실제 입력은 toolInput. 문서의 toolArgs(JSON 문자열일 수 있음)도 받는다
+            let raw = payload["toolInput"] != nil ? payload["toolInput"] : Self.arguments(payload["toolArgs"])
+            guard var input = raw?.object else { throw PayloadError("permissionRequest에 toolInput이 없습니다") }
+            if !(input["description"]?.truthy ?? false) {
+                let description = Self.toolDescription(Self.eventsPath(payload, ctx), tool, input)
+                if !description.isEmpty { input["description"] = .string(description) }
+            }
+            let (subtitle, body) = Text.summarizeTool(tool, .object(input), ctx)
+            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+                ("subtitle", .string(subtitle + I18n.t("click_to_open", ctx))),
+                ("detail", .string(Text.toolDetail(tool, .object(input)))),
+                ("log", ["hook": .string(name), "tool": .string(tool)]),
+            ] + common)
+        }
+        if event == "agentStop" {
+            var message = text(payload, "lastAssistantMessage")
+            if message.isEmpty { message = Self.lastMessage(Self.eventsPath(payload, ctx)) }
+            if message.isEmpty { message = I18n.t("finished", ctx) }
+            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), Text.summarizeMessage(message), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("detail", .string(Text.fullText(message))),
+                ("log", ["hook": .string(name)]),
+            ] + common)
+        }
+        return nil
+    }
+
+    public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? { nil }
+}
+
+/// Antigravity CLI(agy) 1.5.x 훅 변환기 (Python macagency/hooks/antigravity/v1_5.py).
+/// PreToolUse는 권한이 필요 없는 호출에도 매번 실행돼 등록하지 않는다(events에 없음). 변환만 지원한다.
+public struct AntigravityV1_5: HookModule {
+    public let agent = "antigravity"
+    public let name = "antigravity/v1_5"
+    public let minVersion = "1.5"
+    public let maxVersion: String? = "2.0"
+    public let verified = "1.5.18"
+    public let configPath = "~/.gemini/config/hooks.json"
+    public let layout = "named"
+    public let events = [("Stop", EventSpec(1800))]
+    let label = "Antigravity"
+
+    public init() {}
+
+    static func cwd(_ payload: JSONObject) -> String {
+        guard let paths = payload["workspacePaths"], paths.truthy else { return "" }
+        return paths.array?.first?.string ?? ""
+    }
+
+    public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
+        let cwd = Self.cwd(payload)
+        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(text(payload, "conversationId"))),
+                                         ("focus", "skip"), ("cancel_on_focus", true)]
+        if event == "PreToolUse" {
+            guard let call = payload["toolCall"]?.object, let tool = call["name"]?.string else {
+                throw PayloadError("PreToolUse에 toolCall.name이 없습니다")
+            }
+            let arguments = call["args"].flatMap { $0.truthy ? $0 : nil } ?? .object([:])
+            let (subtitle, body) = Text.summarizeTool(tool, arguments, ctx)
+            return ProtocolV1.request("permission", agent, Text.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+                ("subtitle", .string(subtitle)), ("actions", ["allow", "deny"]), ("timeout", 1740),
+                ("detail", .string(Text.toolDetail(tool, arguments))), ("log", ["hook": .string(name), "tool": .string(tool)]),
+            ] + common)
+        }
+        if event == "Stop" {
+            return ProtocolV1.request("stop", agent, Text.title(label, cwd, I18n.t("task_done", ctx)), I18n.t("finished", ctx), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
+                ("timeout", .double(timeout(event) - 60)), ("log", ["hook": .string(name)]),
+            ] + common)
+        }
+        return nil
+    }
+
+    public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
+        let outcome = result["outcome"]?.string ?? ""
+        if event == "PreToolUse" && outcome == "allow" { return ["decision": "auto_approve"] }
+        if event == "PreToolUse" && outcome == "deny" {
+            return ["decision": "deny", "reason": .string(I18n.t("denied_by_user", ctx))]
+        }
+        let reply = (result["text"]?.string ?? "").pyStrip
+        if event == "Stop" && outcome == "reply" && !reply.isEmpty { return ["decision": "continue", "reason": .string(reply)] }
+        return nil
+    }
+}

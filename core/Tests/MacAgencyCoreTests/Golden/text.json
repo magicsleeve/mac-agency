@@ -1,0 +1,341 @@
+{
+ "texts": [
+  {
+   "input": "",
+   "clip": "",
+   "clip10": "",
+   "headline": "",
+   "headline30": "",
+   "summary": "",
+   "full": "",
+   "full20": ""
+  },
+  {
+   "input": "   ",
+   "clip": "",
+   "clip10": "",
+   "headline": "",
+   "headline30": "",
+   "summary": "",
+   "full": "",
+   "full20": ""
+  },
+  {
+   "input": "한 줄",
+   "clip": "한 줄",
+   "clip10": "한 줄",
+   "headline": "한 줄",
+   "headline30": "한 줄",
+   "summary": "한 줄",
+   "full": "한 줄",
+   "full20": "한 줄"
+  },
+  {
+   "input": "# 제목\n본문",
+   "clip": "# 제목 본문",
+   "clip10": "# 제목 본문",
+   "headline": "제목",
+   "headline30": "제목",
+   "summary": "제목\n본문",
+   "full": "# 제목\n본문",
+   "full20": "# 제목\n본문"
+  },
+  {
+   "input": "1. 첫째 항목입니다\n2. 둘째",
+   "clip": "1. 첫째 항목입니다 2. 둘째",
+   "clip10": "1. 첫째 항목입…",
+   "headline": "첫째 항목입니다",
+   "headline30": "첫째 항목입니다",
+   "summary": "첫째 항목입니다\n2. 둘째",
+   "full": "1. 첫째 항목입니다\n2. 둘째",
+   "full20": "1. 첫째 항목입니다\n2. 둘째"
+  },
+  {
+   "input": "```\ncode only\n```",
+   "clip": "``` code only ```",
+   "clip10": "``` code …",
+   "headline": "",
+   "headline30": "",
+   "summary": "``` code only ```",
+   "full": "```\ncode only\n```",
+   "full20": "```\ncode only\n```"
+  },
+  {
+   "input": "| 표 | 만 |",
+   "clip": "| 표 | 만 |",
+   "clip10": "| 표 | 만 |",
+   "headline": "",
+   "headline30": "",
+   "summary": "| 표 | 만 |",
+   "full": "| 표 | 만 |",
+   "full20": "| 표 | 만 |"
+  },
+  {
+   "input": "**굵게** 시작하고 `코드`도 있는 줄",
+   "clip": "**굵게** 시작하고 `코드`도 있는 줄",
+   "clip10": "**굵게** 시작…",
+   "headline": "굵게 시작하고 코드도 있는 줄",
+   "headline30": "굵게 시작하고 코드도 있는 줄",
+   "summary": "굵게 시작하고 코드도 있는 줄",
+   "full": "**굵게** 시작하고 `코드`도 있는 줄",
+   "full20": "**굵게** 시작하고 `코드`도 있…"
+  },
+  {
+   "input": "- 목록 > 인용",
+   "clip": "- 목록 > 인용",
+   "clip10": "- 목록 > 인용",
+   "headline": "목록 > 인용",
+   "headline30": "목록 > 인용",
+   "summary": "목록 > 인용",
+   "full": "- 목록 > 인용",
+   "full20": "- 목록 > 인용"
+  },
+  {
+   "input": "아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 끝. 다음 문장",
+   "clip": "아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아…",
+   "clip10": "아주 아주 아주 …",
+   "headline": "아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주…",
+   "headline30": "아주 아주 아주 아주 아주 아주 아주 아주 아주 아주…",
+   "summary": "아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주…",
+   "full": "아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 아주 끝. 다음 문장",
+   "full20": "아주 아주 아주 아주 아주 아주 아…"
+  },
+  {
+   "input": "첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. ",
+   "clip": "첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫…",
+   "clip10": "첫 문장이 길어요…",
+   "headline": "첫 문장이 길어요.",
+   "headline30": "첫 문장이 길어요.",
+   "summary": "첫 문장이 길어요.",
+   "full": "첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요. 첫 문장이 길어요.",
+   "full20": "첫 문장이 길어요. 첫 문장이 길어…"
+  },
+  {
+   "input": "줄\r\n바꿈\r여러 종류",
+   "clip": "줄 바꿈 여러 종류",
+   "clip10": "줄 바꿈 여러 종류",
+   "headline": "줄",
+   "headline30": "줄",
+   "summary": "줄\n바꿈 여러 종류",
+   "full": "줄\r\n바꿈\r여러 종류",
+   "full20": "줄\r\n바꿈\r여러 종류"
+  },
+  {
+   "input": "탭\t과   여러  공백",
+   "clip": "탭 과 여러 공백",
+   "clip10": "탭 과 여러 공백",
+   "headline": "탭 과 여러 공백",
+   "headline30": "탭 과 여러 공백",
+   "summary": "탭 과 여러 공백",
+   "full": "탭\t과   여러  공백",
+   "full20": "탭\t과   여러  공백"
+  },
+  {
+   "input": "이모지 😀 와 결합 문자 é",
+   "clip": "이모지 😀 와 결합 문자 é",
+   "clip10": "이모지 😀 와 결…",
+   "headline": "이모지 😀 와 결합 문자 é",
+   "headline30": "이모지 😀 와 결합 문자 é",
+   "summary": "이모지 😀 와 결합 문자 é",
+   "full": "이모지 😀 와 결합 문자 é",
+   "full20": "이모지 😀 와 결합 문자 é"
+  },
+  {
+   "input": "> 인용으로 시작\n\n다음 문단",
+   "clip": "> 인용으로 시작 다음 문단",
+   "clip10": "> 인용으로 시작…",
+   "headline": "인용으로 시작",
+   "headline30": "인용으로 시작",
+   "summary": "인용으로 시작\n다음 문단",
+   "full": "> 인용으로 시작\n\n다음 문단",
+   "full20": "> 인용으로 시작\n\n다음 문단"
+  },
+  {
+   "input": "Done! 끝났어요? 네.",
+   "clip": "Done! 끝났어요? 네.",
+   "clip10": "Done! 끝났어…",
+   "headline": "Done! 끝났어요? 네.",
+   "headline30": "Done! 끝났어요? 네.",
+   "summary": "Done! 끝났어요? 네.",
+   "full": "Done! 끝났어요? 네.",
+   "full20": "Done! 끝났어요? 네."
+  },
+  {
+   "input": "숫자 12. 로 시작하지 않는 줄",
+   "clip": "숫자 12. 로 시작하지 않는 줄",
+   "clip10": "숫자 12. 로 …",
+   "headline": "숫자 12. 로 시작하지 않는 줄",
+   "headline30": "숫자 12. 로 시작하지 않는 줄",
+   "summary": "숫자 12. 로 시작하지 않는 줄",
+   "full": "숫자 12. 로 시작하지 않는 줄",
+   "full20": "숫자 12. 로 시작하지 않는 줄"
+  },
+  {
+   "input": "12. 번호 매긴 줄",
+   "clip": "12. 번호 매긴 줄",
+   "clip10": "12. 번호 매긴…",
+   "headline": "번호 매긴 줄",
+   "headline30": "번호 매긴 줄",
+   "summary": "번호 매긴 줄",
+   "full": "12. 번호 매긴 줄",
+   "full20": "12. 번호 매긴 줄"
+  }
+ ],
+ "tools": [
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "ls -la ~/work",
+    "description": "목록"
+   },
+   "summary": [
+    "목록",
+    "$ ls -la ~/work"
+   ],
+   "detail": "$ ls -la ~/work"
+  },
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "echo 'a'\n  echo b"
+   },
+   "summary": [
+    "명령 실행",
+    "$ echo 'a' echo b"
+   ],
+   "detail": "$ echo 'a'\n  echo b"
+  },
+  {
+   "tool": "shell",
+   "input": {
+    "cmd": [
+     "git",
+     "status"
+    ]
+   },
+   "summary": [
+    "명령 실행",
+    "$ git status"
+   ],
+   "detail": "$ git status"
+  },
+  {
+   "tool": "run_command",
+   "input": {
+    "CommandLine": "make test"
+   },
+   "summary": [
+    "명령 실행",
+    "$ make test"
+   ],
+   "detail": "$ make test"
+  },
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "/Users/tester/a/b.txt"
+   },
+   "summary": [
+    "파일 읽기",
+    "~/a/b.txt"
+   ],
+   "detail": "{\n  \"file_path\": \"/Users/tester/a/b.txt\"\n}"
+  },
+  {
+   "tool": "Write",
+   "input": {
+    "file_path": "/tmp/x",
+    "content": "y"
+   },
+   "summary": [
+    "파일 쓰기",
+    "/tmp/x"
+   ],
+   "detail": "{\n  \"file_path\": \"/tmp/x\",\n  \"content\": \"y\"\n}"
+  },
+  {
+   "tool": "NotebookEdit",
+   "input": {
+    "notebook_path": "/Users/tester/n.ipynb"
+   },
+   "summary": [
+    "파일 수정",
+    "~/n.ipynb"
+   ],
+   "detail": "{\n  \"notebook_path\": \"/Users/tester/n.ipynb\"\n}"
+  },
+  {
+   "tool": "Edit",
+   "input": {},
+   "summary": [
+    "파일 수정",
+    "{}"
+   ],
+   "detail": "{}"
+  },
+  {
+   "tool": "WebFetch",
+   "input": {
+    "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "summary": [
+    "웹 페이지 가져오기",
+    "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+   ],
+   "detail": "{\n  \"url\": \"https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n}"
+  },
+  {
+   "tool": "WebSearch",
+   "input": {
+    "query": "q"
+   },
+   "summary": [
+    "웹 검색",
+    "q"
+   ],
+   "detail": "{\n  \"query\": \"q\"\n}"
+  },
+  {
+   "tool": "mcp__srv__do__thing",
+   "input": {
+    "a": [
+     1,
+     2.0,
+     {
+      "b": null
+     }
+    ],
+    "c": "\"따옴표\"\n\t"
+   },
+   "summary": [
+    "MCP srv · do__thing",
+    "{\"a\": [1, 2.0, {\"b\": null}], \"c\": \"\\\"따옴표\\\"\\n\\t\"}"
+   ],
+   "detail": "{\n  \"a\": [\n    1,\n    2.0,\n    {\n      \"b\": null\n    }\n  ],\n  \"c\": \"\\\"따옴표\\\"\\n\\t\"\n}"
+  },
+  {
+   "tool": "Custom",
+   "input": {
+    "k": "v",
+    "nested": {
+     "z": 1,
+     "a": 2
+    }
+   },
+   "summary": [
+    "Custom",
+    "{\"k\": \"v\", \"nested\": {\"z\": 1, \"a\": 2}}"
+   ],
+   "detail": "{\n  \"k\": \"v\",\n  \"nested\": {\n    \"z\": 1,\n    \"a\": 2\n  }\n}"
+  },
+  {
+   "tool": "Glob",
+   "input": "not a dict",
+   "summary": [
+    "Glob",
+    "\"not a dict\""
+   ],
+   "detail": "\"not a dict\""
+  }
+ ]
+}

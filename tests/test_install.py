@@ -167,6 +167,16 @@ class InstallTests(unittest.TestCase):
 
     # ------------------------------------------------------------ 내려받은 앱 (bundle)
 
+    def test_hook_command_prefers_swift_binary(self):
+        module = hooks.load("codex/v0_172")
+        with patch.object(install, "SWIFT_HOOK", Path(self.home.name) / "missing"):
+            self.assertIn("bin/macagency-hook --hook codex/v0_172", install.command(module, "Stop"))
+        swift = Path(self.home.name) / "core/.build/macagency-hook"
+        swift.parent.mkdir(parents=True)
+        swift.write_text("", encoding="utf-8")
+        with patch.object(install, "SWIFT_HOOK", swift):
+            self.assertIn(".build/macagency-hook --hook codex/v0_172 --event Stop", install.command(module, "Stop"))
+
     def test_bundle_refused_in_repository(self):
         with self.assertRaises(install.ConfigurationError):
             install.bundle_setup(False, emit=lambda line: None)
@@ -233,7 +243,7 @@ class InstallTests(unittest.TestCase):
     def test_setup_stops_when_build_fails(self):
         ok, out, _, build, app = self.run_setup(build_code=1)
         self.assertFalse(ok)
-        self.assertIn("app/build.sh 실패", out)
+        self.assertIn("core/build.sh 실패", out)  # 첫 빌드(Swift 훅)에서 멈춘다
         self.assertIn("build output", out)
         self.assertEqual(build.call_count, 1)
         app.assert_not_called()
@@ -243,8 +253,9 @@ class InstallTests(unittest.TestCase):
         ok, out, _, build, app = self.run_setup()
         self.assertTrue(ok, out)
         scripts = [call.args[0][0] for call in build.call_args_list]
-        self.assertTrue(scripts[0].endswith("app/build.sh") and scripts[1].endswith("notifier/build.sh"))
-        self.assertEqual(build.call_args_list[2].args[0][1:], ["-m", "unittest", "-q"])
+        self.assertEqual([s.rsplit("/", 2)[-2] + "/" + s.rsplit("/", 1)[-1] for s in scripts[:3]],
+                         ["core/build.sh", "app/build.sh", "notifier/build.sh"])
+        self.assertEqual(build.call_args_list[3].args[0][1:], ["-m", "unittest", "-q"])
         self.assertTrue(install.installed_commands(self.read(".codex/hooks.json"), "grouped"))
         app.assert_called_once_with("install", False)
         self.assertIn("AgentNotifier", out)

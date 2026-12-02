@@ -10,3 +10,6 @@ CLAUDE.md
 
 # 배포용 앱 (app/package.sh)
 dist/
+
+# Swift 패키지 빌드 (core/build.sh)
+.build/

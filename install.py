@@ -35,7 +35,16 @@ sys.dont_write_bytecode = "/Contents/Resources/" in str(ROOT)  # 내려받은 �
 
 from macagency import __version__, hooks, manifest, notifier, protocol, versions  # noqa: E402
 
-HOOK = str((ROOT / "bin/macagency-hook").resolve())
+# 내려받은 앱: 이 파일이 MacAgency.app/Contents/Resources/runtime/install.py에 있다 (app/package.sh가 만든다)
+BUNDLED = ROOT.parent.name == "Resources" and ROOT.parents[1].name == "Contents"
+# 훅 실행 파일: Swift(core/, 빠르고 Python이 필요 없다)를 쓰고, 빌드돼 있지 않으면 Python 구현을 쓴다
+SWIFT_HOOK = ROOT.parents[1] / "MacOS/macagency-hook" if BUNDLED else ROOT / "core/.build/macagency-hook"
+PYTHON_HOOK = ROOT / "bin/macagency-hook"
+
+
+def hook_path() -> str:
+    """설치할 때 정한다 (setup이 core/build.sh로 빌드한 뒤에 부르므로 import 시점에 고정하지 않는다)."""
+    return str((SWIFT_HOOK if SWIFT_HOOK.exists() else PYTHON_HOOK).resolve())
 MCP = str((ROOT / "bin/macagency-mcp").resolve())
 MCP_NAME = "macagency"
 MCP_AGENTS = ("claude", "codex", "copilot")  # 상태 훅이 있어 세션을 찾을 수 있는 에이전트 (pin_session)
@@ -51,7 +60,7 @@ class ConfigurationError(Exception):
 # ---------------------------------------------------------------- 설정 파일 편집
 
 def command(module, event: str) -> str:
-    return "%s --hook %s --event %s" % (shlex.quote(HOOK), module.NAME, event)
+    return "%s --hook %s --event %s" % (shlex.quote(hook_path()), module.NAME, event)
 
 
 def _handler(layout: str, cmd: str, spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -366,8 +375,6 @@ def doctor() -> List[Dict[str, str]]:
 
 # ---------------------------------------------------------------- 메뉴 막대 앱 · 상태표시줄
 
-# 내려받은 앱: 이 파일이 MacAgency.app/Contents/Resources/runtime/install.py에 있다 (app/package.sh가 만든다)
-BUNDLED = ROOT.parent.name == "Resources" and ROOT.parents[1].name == "Contents"
 APP = ROOT.parents[2] if BUNDLED else (ROOT / "app/MacAgency.app").resolve()
 APP_LABEL = "com.emuggie.macagency.menubar"
 STATUSLINE = str((ROOT / "bin/macagency-statusline").resolve())
@@ -543,8 +550,8 @@ def setup(agents, dry_run: bool, with_statusline: bool, emit=print) -> bool:
         step("·", "테스트", "미리보기라 건너뜀")
     else:
         # 순서를 지킨다: 알림 앱이 메뉴 막대 앱의 아이콘을 가져다 쓴다.
-        # app/build.sh는 앱이 이미 설치돼 있으면 새 빌드로 다시 시작한다(업데이트).
-        for script in ("app/build.sh", "notifier/build.sh"):
+        # app/build.sh는 앱이 이미 설치돼 있으면 새 빌드로 다시 시작한다(업데이트). core/build.sh는 Swift 훅.
+        for script in ("core/build.sh", "app/build.sh", "notifier/build.sh"):
             result = _run([str(ROOT / script)])
             if result.returncode != 0:
                 step("✗", "빌드", "%s 실패\n%s" % (script, _tail(result.stdout + result.stderr)))
