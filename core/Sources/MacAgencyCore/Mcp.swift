@@ -88,9 +88,11 @@ public enum Statusline {
         guard let value = try? JSON.parse(input) else { return nil }
         let data = value.object ?? [:]
         var parts: [String] = []
-        if let limits = data["rate_limits"]?.object, !limits.isEmpty {
+        if let incoming = data["rate_limits"]?.object, !incoming.isEmpty {
+            let path = ctx.stateHome + "/usage/claude.json"
+            let limits = merge(Files.readJSON(path)?["rate_limits"]?.object ?? [:], incoming)
             let record: JSON = ["captured_at": .double(Files.now), "rate_limits": .object(limits)]
-            try? Files.atomicWrite(ctx.stateHome + "/usage/claude.json", record.dumps() + "\n")
+            try? Files.atomicWrite(path, record.dumps() + "\n")
             for (key, label) in [("five_hour", "5h"), ("seven_day", "7d")] {
                 if let used = limits[key]?.object?["used_percentage"]?.double {
                     parts.append("\(label) \(Int(used.rounded(.toNearestOrEven)))%")
@@ -99,5 +101,23 @@ public enum Statusline {
         }
         let model = data["model"]?.object?.truthyString("display_name") ?? ""
         return ([model] + parts).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 세션마다 마지막으로 받은 값을 가지고 있어, 오래 쉰 세션의 상태표시줄이 예전 값으로 덮어쓸 수 있다.
+    /// 창(five_hour·seven_day)마다: 같은 기간(resets_at 같음)이면 사용량이 줄지 않으니 큰 값,
+    /// 새 값의 기간이 더 나중이면(초기화됨) 새 값, 더 이르면(지난 기간의 오래된 값) 기존 값
+    static func merge(_ stored: JSONObject, _ incoming: JSONObject) -> JSONObject {
+        var result = stored
+        for (key, value) in incoming.pairs {
+            guard let new = value.object, let old = stored[key]?.object,
+                  let newReset = new["resets_at"]?.double, let oldReset = old["resets_at"]?.double else {
+                result[key] = value
+                continue
+            }
+            if newReset < oldReset { continue }
+            if newReset == oldReset, (old["used_percentage"]?.double ?? 0) > (new["used_percentage"]?.double ?? 0) { continue }
+            result[key] = value
+        }
+        return result
     }
 }

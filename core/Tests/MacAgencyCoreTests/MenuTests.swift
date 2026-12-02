@@ -185,4 +185,23 @@ import Testing
         #expect(box.read("home/usage/claude.json")?["rate_limits"]?["five_hour"]?["used_percentage"] == 12.5)
         #expect(Statusline.run(Data("not json".utf8), box.ctx) == nil)
     }
+
+    /// 오래 쉰 세션이 예전 값으로 덮어쓰지 않는다. 기간이 초기화되면 새 값을 쓴다
+    @Test func statuslineKeepsLatestWindowValue() {
+        let box = Sandbox()
+        func run(_ five: Double, _ reset: Int) {
+            let input = #"{"rate_limits": {"five_hour": {"used_percentage": \#(five), "resets_at": \#(reset)}}}"#
+            _ = Statusline.run(Data(input.utf8), box.ctx)
+        }
+        func stored() -> JSON? { box.read("home/usage/claude.json")?["rate_limits"]?["five_hour"]?["used_percentage"] }
+        run(60, 1000)
+        run(40, 1000)   // 같은 기간의 오래된 값
+        #expect(stored() == 60)
+        run(70, 1000)
+        #expect(stored() == 70)
+        run(90, 500)    // 지난 기간의 값
+        #expect(stored() == 70)
+        run(5, 2000)    // 초기화됨
+        #expect(stored() == 5)
+    }
 }
