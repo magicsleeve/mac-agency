@@ -73,7 +73,7 @@ extension String {
 
 public enum Summary {
     public static let bodyLimit = 200
-    public static let detailLimit = 20000  // 메뉴 카드를 펼쳤을 때 보여 줄 전체 내용
+    public static let detailLimit = 200_000  // 카드를 눌러 여는 창에 보여 줄 전체 내용
 
     public static func clip(_ value: String, _ limit: Int = bodyLimit) -> String {
         let text = value.pyWords.joined(separator: " ")

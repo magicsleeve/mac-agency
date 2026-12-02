@@ -654,7 +654,7 @@ struct PendingCard: View {
                 }
             }
             if !item.body.isEmpty {
-                CardBody(summary: item.body, detail: item.detail)
+                CardBody(summary: item.body, detail: item.detail, title: [item.title, item.project].filter { !$0.isEmpty }.joined(separator: " · "))
             }
             if !item.can_answer {
                 Text(L("다른 버전의 MacAgency가 만든 요청이에요. 터미널에서 응답하세요.",
@@ -705,10 +705,43 @@ struct PendingCard: View {
 }
 
 /// 카드 본문: 평소엔 요약 3줄, 누르면 전체 내용(detail)을 펼친다. 전체 내용이 없으면 요약을 끝까지 보여 준다
+/// 카드 내용 전체를 보는 창. 메뉴 막대 팝오버는 작아서 긴 메시지·명령을 다 볼 수 없다.
+/// 창 하나를 다시 쓴다(다른 카드를 누르면 내용이 바뀐다). 크기·위치는 기억한다
+@MainActor
+enum DetailWindow {
+    private static var window: NSWindow?
+
+    static func show(title: String, text: String) {
+        let scroll = NSTextView.scrollableTextView()
+        if let textView = scroll.documentView as? NSTextView {
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.isRichText = false
+            textView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
+            textView.textColor = .labelColor
+            textView.textContainerInset = NSSize(width: 10, height: 10)
+            textView.string = text
+        }
+        let window = self.window ?? {
+            let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
+                                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            created.isReleasedWhenClosed = false
+            created.center()
+            created.setFrameAutosaveName("MacAgencyDetail")
+            return created
+        }()
+        window.title = title
+        window.contentView = scroll
+        self.window = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+
 struct CardBody: View {
     let summary: String
     let detail: String?
-    @State private var expanded = false
+    var title = ""
 
     private var full: String {
         if let detail = detail, !detail.isEmpty { return detail }
@@ -722,16 +755,15 @@ struct CardBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(expanded ? full : summary)
+            Text(summary)
                 .font(.system(.caption, design: .monospaced))
-                .lineLimit(expanded ? nil : 3)
-                .textSelection(.enabled)
+                .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if hasMore {
                 HStack(spacing: 2) {
                     Spacer()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    Text(expanded ? L("접기", "Less") : L("펼치기", "More"))
+                    Image(systemName: "macwindow")
+                    Text(L("전체 보기", "Show all"))
                 }
                 .font(.caption2).foregroundStyle(.secondary)
             }
@@ -739,8 +771,8 @@ struct CardBody: View {
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
         .contentShape(Rectangle())
-        .onTapGesture { if hasMore { expanded.toggle() } }
-        .help(hasMore ? (expanded ? L("눌러서 접기", "Click to collapse") : L("눌러서 전체 보기", "Click to see everything")) : "")
+        .onTapGesture { if hasMore { DetailWindow.show(title: title.isEmpty ? "MacAgency" : title, text: full) } }
+        .help(hasMore ? L("눌러서 새 창으로 전체 보기", "Click to open everything in a window") : "")
     }
 }
 
@@ -771,7 +803,7 @@ struct ExpiredCard: View {
                 Text(item.project).font(.caption).foregroundStyle(.secondary)
             }
             if !item.body.isEmpty {
-                CardBody(summary: item.body, detail: item.detail)
+                CardBody(summary: item.body, detail: item.detail, title: [item.title, item.project].filter { !$0.isEmpty }.joined(separator: " · "))
             }
             if item.actions.contains("allow") || item.actions.contains("deny") {
                 HStack {
