@@ -37,6 +37,8 @@ class Request:
     title: str
     body: str
     subtitle: str = ""
+    # 메뉴 카드를 펼쳤을 때 보여 줄 전체 내용 (body는 요약). 알림에는 쓰지 않는다
+    detail: str = ""
     cwd: str = ""
     session: str = ""
     actions: List[str] = field(default_factory=list)

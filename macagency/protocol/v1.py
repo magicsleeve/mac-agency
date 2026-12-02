@@ -29,7 +29,7 @@ def request(kind: str, agent: str, title: str, body: str, **fields: Any) -> Dict
 
 
 _FIELDS = {
-    "protocol", "kind", "agent", "title", "body", "subtitle", "cwd", "session", "actions", "focus",
+    "protocol", "kind", "agent", "title", "body", "subtitle", "detail", "cwd", "session", "actions", "focus",
     "cancel_on_focus", "wait", "grace", "timeout", "watch", "log",
 }
 
@@ -97,6 +97,7 @@ def decode_request(data: Dict[str, Any]) -> Request:
         title=_str(data, "title", required=True),
         body=_str(data, "body"),
         subtitle=_str(data, "subtitle"),
+        detail=_str(data, "detail"),
         cwd=_str(data, "cwd"),
         session=_str(data, "session"),
         actions=_actions(data),

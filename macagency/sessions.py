@@ -72,6 +72,7 @@ def record(request: Request, status: str, expired: bool = False) -> None:
             "agent_pid": agent_pid() or previous.get("agent_pid")}
     if expired and status in ("permission", "stop"):
         data["expired"] = {"kind": request.kind, "title": request.subtitle or request.title, "body": request.body,
+                           "detail": request.detail,
                            "actions": list(request.actions), "cwd": request.cwd,
                            "project": Path(request.cwd).name if request.cwd else "",
                            "target_bundle": request.target_bundle, "at": time.time()}

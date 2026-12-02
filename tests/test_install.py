@@ -165,6 +165,46 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("bootstrap", commands)
 
 
+    # ------------------------------------------------------------ 내려받은 앱 (bundle)
+
+    def test_bundle_refused_in_repository(self):
+        with self.assertRaises(install.ConfigurationError):
+            install.bundle_setup(False, emit=lambda line: None)
+
+    def test_bundle_copies_app_then_installs_from_the_copy(self):
+        downloaded = Path(self.home.name) / "Downloads/MacAgency.app"
+        (downloaded / "Contents").mkdir(parents=True)
+        calls = []
+
+        def fake_run(args, **_):
+            calls.append(list(args))
+            if args[0] == "/usr/bin/ditto":
+                Path(args[2], "Contents").mkdir(parents=True, exist_ok=True)
+            return install.subprocess.CompletedProcess(args, 0, stdout="✓ claude 설치함\n", stderr="")
+        lines = []
+        with patch.object(install, "BUNDLED", True), patch.object(install, "APP", downloaded), \
+                patch.object(install.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(install.bundle_setup(True, emit=lines.append))
+        target = install.installed_app()
+        self.assertEqual(calls[0], ["/usr/bin/ditto", str(downloaded), str(target)])
+        self.assertEqual(calls[1], ["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(target)])
+        # 훅이 복사본 안의 경로를 가리키도록 복사본의 install.py로 2단계를 돌린다
+        self.assertEqual(calls[2][1:], [str(target / "Contents/Resources/runtime/install.py"), "bundle", "--statusline"])
+        self.assertIn("✓ claude 설치함", lines)
+
+    def test_bundle_in_installed_copy_restarts_existing_login_item(self):
+        installed = install.installed_app()
+        installed.mkdir(parents=True)
+        install.launch_agent_path().parent.mkdir(parents=True)
+        install.launch_agent_path().write_text("old", encoding="utf-8")
+        with patch.object(install, "BUNDLED", True), patch.object(install, "APP", installed.resolve()), \
+                patch.object(install, "_login_path"), \
+                patch.object(install.subprocess, "run"), \
+                patch.object(install, "_install_steps", return_value=True) as steps:
+            self.assertTrue(install.bundle_setup(False, emit=lambda line: None))
+        self.assertEqual(steps.call_args.kwargs["app_operation"], "restart")  # 업데이트: 새 앱으로 다시 시작
+        self.assertFalse(steps.call_args.kwargs["statusline_required"])
+
     # ------------------------------------------------------------ setup
 
     def run_setup(self, *, tools=True, build_code=0, dry_run=False, statusline=False):

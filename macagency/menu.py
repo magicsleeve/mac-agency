@@ -5,7 +5,7 @@ schema 1:
    "dismissable_warnings": [{"key", "value", "text"}],  (✕로 지우는 경고: 훅 오류·에이전트 업데이트. 나중에 추가된 필드)
    "agents": [{"id", "label", "installed": bool, "pending_count": int,
                "usage": [usage 행 (usage.py 참고)],
-               "pending": [{"id", "kind", "title", "subtitle", "body", "actions", "created", "project",
+               "pending": [{"id", "kind", "title", "subtitle", "body", "detail", "actions", "created", "project",
                             "can_answer": bool, "session", "pinned": bool, "target_bundle"}],
                "pins": [{"session", "project", "cwd", "target_bundle", "status": "permission"|"stop"|"none",
                          "pending_id"}],
@@ -34,6 +34,7 @@ def _pending_item(entry: Dict[str, Any]) -> Dict[str, Any]:
         "title": entry.get("subtitle") or entry.get("title") or "",
         "subtitle": entry.get("title") or "",
         "body": entry.get("body") or "",
+        "detail": entry.get("detail") or "",
         "actions": entry.get("actions", []) if known else [],
         "created": entry.get("created"),
         "project": entry.get("project") or "",

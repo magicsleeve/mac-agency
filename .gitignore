@@ -7,3 +7,6 @@ __pycache__/
 
 # 로컬 개발 메모
 CLAUDE.md
+
+# 배포용 앱 (app/package.sh)
+dist/

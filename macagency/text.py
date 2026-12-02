@@ -7,6 +7,7 @@ from typing import Any, Tuple
 from macagency.i18n import t
 
 BODY_LIMIT = 200
+DETAIL_LIMIT = 20000  # 메뉴 카드를 펼쳤을 때 보여 줄 전체 내용 (알림에는 쓰지 않는다)
 
 
 def clip(value: Any, limit: int = BODY_LIMIT) -> str:
@@ -68,6 +69,23 @@ def summarize_message(message: Any, limit: int = BODY_LIMIT) -> str:
     remainder = clip("\n".join(str(message).splitlines()[index + 1:]), limit)
     room = limit - len(first) - 1
     return first + ("\n" + clip(remainder, room) if remainder and room > 20 else "")
+
+
+def full_text(value: Any, limit: int = DETAIL_LIMIT) -> str:
+    """줄바꿈을 살린 전체 내용 (아주 길면 자른다)."""
+    text = str(value or "").strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def tool_detail(tool: str, tool_input: Any) -> str:
+    """승인 요청의 전체 내용: 명령은 그대로, 나머지 도구는 입력 전체(JSON)."""
+    inp = tool_input if isinstance(tool_input, dict) else {}
+    if tool.lower() in ("bash", "shell", "run_command", "exec_command"):
+        command = inp.get("command") or inp.get("CommandLine") or inp.get("cmd") or tool_input
+        if isinstance(command, list):
+            command = " ".join(map(str, command))
+        return full_text("$ " + str(command))
+    return full_text(json.dumps(tool_input, ensure_ascii=False, indent=2))
 
 
 def summarize_tool(tool: str, tool_input: Any) -> Tuple[str, str]:

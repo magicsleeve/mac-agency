@@ -133,6 +133,7 @@ class PendingRequest:
             "title": request.title,
             "subtitle": request.subtitle,
             "body": request.body,
+            "detail": request.detail,  # 메뉴 카드를 펼치면 보이는 전체 내용 (나중에 추가된 필드)
             "actions": list(request.actions),
             "pid": os.getpid(),
             "target_bundle": request.target_bundle,

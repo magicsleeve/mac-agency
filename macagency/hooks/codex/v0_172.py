@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional, Tuple
 from macagency.i18n import t
 from macagency.model import PayloadError
 from macagency.protocol import v1
-from macagency.text import summarize_message, summarize_tool, title
+from macagency.text import full_text, summarize_message, summarize_tool, title, tool_detail
 
 AGENT = "codex"
 NAME = "codex/v0_172"
@@ -59,13 +59,14 @@ def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         common["log"]["tool"] = tool
         return v1.request(
             "permission", AGENT, title(LABEL, cwd, t("permission_request")), body, subtitle=subtitle, actions=actions,
+            detail=tool_detail(tool, payload["tool_input"]),
             focus="skip", cancel_on_focus=True, timeout=EVENTS[event]["timeout"] - 60, **common,
         )
     if event == "Stop":
         message = payload.get("last_assistant_message") or t("finished")
         return v1.request(
             "stop", AGENT, title(LABEL, cwd, t("task_done")), summarize_message(message), subtitle=t("task_done"), actions=["reply"],
-            focus="skip", cancel_on_focus=True, timeout=EVENTS[event]["timeout"] - 60, **common,
+            detail=full_text(message), focus="skip", cancel_on_focus=True, timeout=EVENTS[event]["timeout"] - 60, **common,
         )
     return None
 

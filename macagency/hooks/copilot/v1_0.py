@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional, Tuple
 from macagency.i18n import t
 from macagency.model import PayloadError
 from macagency.protocol import v1
-from macagency.text import summarize_message, summarize_tool, title
+from macagency.text import full_text, summarize_message, summarize_tool, title, tool_detail
 
 AGENT = "copilot"
 NAME = "copilot/v1_0"
@@ -130,11 +130,12 @@ def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 tool_input = dict(tool_input, description=description)
         subtitle, body = summarize_tool(tool, tool_input)
         return v1.request("permission", AGENT, title(LABEL, cwd, t("permission_request")), body,
-                          subtitle=subtitle + t("click_to_open"), log={"hook": NAME, "tool": tool}, **common)
+                          subtitle=subtitle + t("click_to_open"), detail=tool_detail(tool, tool_input),
+                          log={"hook": NAME, "tool": tool}, **common)
     if event == "agentStop":
         message = payload.get("lastAssistantMessage") or last_message(events_path(payload)) or t("finished")
         return v1.request("stop", AGENT, title(LABEL, cwd, t("task_done")), summarize_message(message), subtitle=t("task_done"),
-                          log={"hook": NAME}, **common)
+                          detail=full_text(message), log={"hook": NAME}, **common)
     return None
 
 

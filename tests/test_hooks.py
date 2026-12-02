@@ -94,6 +94,16 @@ class CodexTests(unittest.TestCase):
                          {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}})
         self.assertEqual(codex.to_output("Stop", {}, result("reply", "계속")), {"decision": "block", "reason": "계속"})
 
+    def test_detail_keeps_the_whole_message_and_command(self):
+        message = "작업을 마쳤어요.\n\n" + "\n".join("- 바꾼 파일 %d" % i for i in range(40))
+        stop = codex.to_request("Stop", dict(fixture("codex", "v0_172", "Stop"), last_assistant_message=message))
+        self.assertLessEqual(len(stop["body"]), 200)  # 알림·카드 요약
+        self.assertEqual(stop["detail"], message)  # 카드를 펼치면 전부
+        permission = codex.to_request("PermissionRequest", fixture("codex", "v0_172", "PermissionRequest"))
+        self.assertTrue(permission["detail"].startswith("$ "))
+        request, _ = protocol.decode_request(stop)  # 엔진까지 그대로 전달된다
+        self.assertEqual(request.detail, message)
+
 
 class CopilotTests(unittest.TestCase):
     def setUp(self):

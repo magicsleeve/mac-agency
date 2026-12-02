@@ -126,13 +126,24 @@ class UsageTests(unittest.TestCase):
             binary.write_text("v2 longer", encoding="utf-8")
             (base / "hook.log").write_text(json.dumps({"agent": "codex", "outcome": "error",
                                                        "reason": "unrecognized-payload", "time": "t"}) + "\n")
-            [update] = [w for w in health.dismissable_warnings() if w["key"] == "update:codex"]
-            self.assertIn("codex 업데이트됨", update["text"])
+            updates = lambda: [w for w in health.dismissable_warnings() if w["key"] == "update:codex"]
+            with patch.object(versions.subprocess, "Popen") as popen:
+                self.assertTrue(any("unrecognized-payload" in w["text"] for w in health.dismissable_warnings()))
+                self.assertEqual(updates(), [])  # 버전을 아직 모른다: 뒤에서 한 번 확인하고 그동안은 조용히
+                self.assertEqual(popen.call_count, 1)  # 1분 안에는 다시 띄우지 않는다
+                self.assertEqual(popen.call_args.args[0][-3:], ["versions", "check", "codex"])
+            with patch.object(versions, "detect", return_value={"binary": str(binary), "version": "0.172.9",
+                                                                 "fingerprint": versions.fingerprint(str(binary))}):
+                versions.check("codex")
+            self.assertEqual(updates(), [])  # 변환기 범위 안이면 알리지 않는다
+            binary.write_text("v3 even longer", encoding="utf-8")
+            with patch.object(versions, "detect", return_value={"binary": str(binary), "version": "9.0.0",
+                                                                 "fingerprint": versions.fingerprint(str(binary))}):
+                versions.check("codex")
+            [update] = updates()  # 범위 밖이면 알린다
+            self.assertIn("codex 9.0.0로 업데이트됨", update["text"])
             health.clear_warning(update["key"], update["value"])  # 써 보고 이상 없으면 ✕
-            self.assertFalse(any(w["key"] == "update:codex" for w in health.dismissable_warnings()))
-            binary.write_text("v3 even longer", encoding="utf-8")  # 또 바뀌면 다시 알린다
-            self.assertTrue(any(w["key"] == "update:codex" for w in health.dismissable_warnings()))
-            self.assertTrue(any("unrecognized-payload" in w["text"] for w in health.dismissable_warnings()))
+            self.assertEqual(updates(), [])
             manifest.save({"agents": {"codex": {"hook": "codex/v9_9"}}})
             self.assertTrue(any("변환기 codex/v9_9가 없습니다" in w for w in health.warnings()))
 

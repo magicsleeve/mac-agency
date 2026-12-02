@@ -121,6 +121,7 @@ struct ExpiredItem: Decodable {
     let target_bundle: String?
     let at: Double
     let pinned: Bool
+    let detail: String?
 }
 
 /// + 버튼으로 실행했지만 아직 세션 시작 훅이 오지 않은 것
@@ -151,6 +152,7 @@ struct PendingItem: Decodable, Identifiable {
     let session: String?  // 나중에 추가된 필드
     let pinned: Bool?
     let target_bundle: String?  // 나중에 추가된 필드
+    let detail: String?  // 펼치면 보이는 전체 내용 (나중에 추가된 필드)
 }
 
 /// 고정(핀)한 세션. status: permission(?) | stop(!) | none(-)
@@ -169,6 +171,7 @@ struct PinState: Decodable, Identifiable {
 enum Paths {
     static let root: String = {
         if let configured = Bundle.main.object(forInfoDictionaryKey: "MacAgencyRoot") as? String { return configured }
+        if let runtime = BundleSetup.runtime { return runtime }  // 내려받은 앱: 앱 안의 Python 코드
         return FileManager.default.currentDirectoryPath
     }()
     // Python 쪽(macagency/paths.py)과 같은 환경변수를 따른다 (테스트용)
@@ -176,6 +179,159 @@ enum Paths {
     static let stateHome = env["MACAGENCY_HOME"] ?? NSHomeDirectory() + "/Library/Application Support/macagency"
     static let pending = env["MACAGENCY_STATE_DIR"] ?? stateHome + "/pending"
     static let usage = stateHome + "/usage"
+}
+
+// MARK: - 내려받은 앱의 설치·제거
+
+/// app/package.sh로 만든 앱은 Python 코드(install.py, bin/, macagency/)와 알림 앱을 Contents/Resources/runtime에 담고 있다.
+/// 처음 열면 ~/Applications로 자기를 복사하고 훅·자동 실행을 설치한다(install.py bundle). 저장소에서 빌드한 앱은 해당 없음.
+enum BundleSetup {
+    static let runtime: String? = {
+        guard Bundle.main.object(forInfoDictionaryKey: "MacAgencyRoot") == nil,
+              let resources = Bundle.main.resourcePath else { return nil }
+        let path = resources + "/runtime"
+        return FileManager.default.fileExists(atPath: path + "/install.py") ? path : nil
+    }()
+    static var isBundled: Bool { runtime != nil }
+    static let installedPath = NSHomeDirectory() + "/Applications/MacAgency.app"
+    static let launchAgent = NSHomeDirectory() + "/Library/LaunchAgents/com.emuggie.macagency.menubar.plist"
+
+    /// 내려받은 자리(다운로드 폴더, 앱 이동 보호로 옮겨진 임시 경로 포함)에서 열었거나, 아직 자동 실행이 설치되지 않았다
+    static var needsSetup: Bool {
+        guard isBundled else { return false }
+        let here = URL(fileURLWithPath: Bundle.main.bundlePath).resolvingSymlinksInPath().path
+        let installed = URL(fileURLWithPath: installedPath).resolvingSymlinksInPath().path
+        return here != installed || !FileManager.default.fileExists(atPath: launchAgent)
+    }
+
+    static func run(_ executable: String, _ args: [String]) -> (Int32, String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = args
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = out
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return (-1, error.localizedDescription) }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    static func installer(_ args: [String]) -> (Int32, String) {
+        run("/usr/bin/python3", [(runtime ?? "") + "/install.py"] + args)
+    }
+
+    /// /usr/bin/python3는 Command Line Tools가 있어야 동작한다 (없으면 설치 창만 뜬다)
+    static func developerToolsReady() -> Bool {
+        run("/usr/bin/xcode-select", ["-p"]).0 == 0
+    }
+
+    @MainActor static func offerSetup() {
+        guard needsSetup else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        guard developerToolsReady() else {
+            let alert = NSAlert()
+            alert.messageText = L("Command Line Tools가 필요해요", "Command Line Tools required")
+            alert.informativeText = L("MacAgency는 macOS 기본 python3로 동작해요. 설치 창을 띄울게요. [설치]를 누르고, 끝나면 MacAgency를 다시 여세요.",
+                                      "MacAgency runs on the macOS python3. An installer will open: click Install, then open MacAgency again when it finishes.")
+            alert.addButton(withTitle: L("확인", "OK"))
+            alert.runModal()
+            _ = run("/usr/bin/xcode-select", ["--install"])
+            exit(1)
+        }
+        let updating = FileManager.default.fileExists(atPath: launchAgent)
+        let alert = NSAlert()
+        alert.messageText = updating ? L("MacAgency 업데이트", "Update MacAgency") : L("MacAgency 설치", "Install MacAgency")
+        alert.informativeText = L("""
+            • 앱을 ~/Applications에 복사해요.
+            • 설치된 에이전트(Claude Code, Codex, Copilot, Antigravity)에 훅을 등록해요. 바뀌는 설정 파일은 백업해요.
+            • 로그인하면 메뉴 막대 앱이 자동으로 켜져요.
+            """, """
+            • Copies the app to ~/Applications.
+            • Adds hooks to the agents you have (Claude Code, Codex, Copilot, Antigravity). Changed config files are backed up.
+            • Starts the menu bar app at login.
+            """)
+        let statusLine = NSButton(checkboxWithTitle: L("Claude Code 사용량 표시 (상태표시줄 연결, 다른 상태표시줄이 있으면 건너뜀)",
+                                                       "Show Claude Code usage (uses the status line; skipped if you have one)"),
+                                  target: nil, action: nil)
+        statusLine.state = .on
+        alert.accessoryView = statusLine
+        alert.addButton(withTitle: updating ? L("업데이트", "Update") : L("설치", "Install"))
+        alert.addButton(withTitle: L("종료", "Quit"))
+        guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
+        let args = ["bundle"] + (statusLine.state == .on ? ["--statusline"] : [])
+        runWithProgress(L("설치하는 중…", "Installing…"), args) { status, output in
+            let done = NSAlert()
+            done.messageText = status == 0 ? L("설치했어요", "Installed") : L("설치하지 못했어요", "Installation failed")
+            done.informativeText = status == 0
+                ? L("메뉴 막대의 로봇 아이콘을 눌러 보세요. 첫 알림이 뜨면 허용하고, 시스템 설정 → 알림 → AgentNotifier에서 스타일을 '알림'으로 바꾸세요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용돼요.",
+                    "Click the robot in the menu bar. Allow notifications when the first one appears, and set System Settings → Notifications → AgentNotifier to Alerts. Restart agent sessions that are already running.")
+                : L("아래 내용을 확인하세요.", "See the details below.")
+            done.accessoryView = outputView(output)
+            done.runModal()
+            exit(status == 0 ? 0 : 1)  // 설치된 앱은 자동 실행(launchd)으로 이미 떠 있다
+        }
+    }
+
+    @MainActor static func offerUninstall() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = L("MacAgency를 제거할까요?", "Uninstall MacAgency?")
+        alert.informativeText = L("에이전트 훅, MCP 서버, 상태표시줄 연결, 자동 실행, ~/Applications의 앱을 지워요. 설정과 기록(~/Library/Application Support/macagency)은 남아요.",
+                                  "Removes the agent hooks, the MCP server, the status line, the login item and the app in ~/Applications. Settings and history (~/Library/Application Support/macagency) are kept.")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L("제거", "Uninstall"))
+        alert.addButton(withTitle: L("취소", "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runWithProgress(L("제거하는 중…", "Uninstalling…"), ["bundle-uninstall"]) { status, output in
+            let done = NSAlert()
+            done.messageText = status == 0 ? L("제거했어요", "Uninstalled") : L("일부를 제거하지 못했어요", "Some parts were not removed")
+            done.accessoryView = outputView(output)
+            done.runModal()
+            exit(0)
+        }
+    }
+
+    @MainActor private static func runWithProgress(_ title: String, _ args: [String],
+                                                   then: @escaping @MainActor (Int32, String) -> Void) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 70), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "MacAgency"
+        let spinner = NSProgressIndicator(frame: NSRect(x: 20, y: 22, width: 24, height: 24))
+        spinner.style = .spinning
+        spinner.startAnimation(nil)
+        let label = NSTextField(labelWithString: title)
+        label.frame = NSRect(x: 56, y: 25, width: 190, height: 20)
+        panel.contentView?.addSubview(spinner)
+        panel.contentView?.addSubview(label)
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        Task.detached {
+            let (status, output) = installer(args)
+            await MainActor.run {
+                panel.close()
+                then(status, output)
+            }
+        }
+    }
+
+    @MainActor private static func outputView(_ text: String) -> NSView {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 180))
+        scroll.hasVerticalScroller = true
+        let view = NSTextView(frame: scroll.bounds)
+        view.isEditable = false
+        view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        view.string = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        view.autoresizingMask = [.width]
+        scroll.documentView = view
+        return scroll
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.async { BundleSetup.offerSetup() }
+    }
 }
 
 func runPython(_ script: String, _ args: [String]) async -> (Int32, Data) {
@@ -491,7 +647,6 @@ struct PendingCard: View {
     var waiting: Int = 1  // 같은 세션에서 기다리는 요청 수 (이것 포함)
     var keepShown: () -> Void = {}  // 핀을 바꿔 아이콘 순서가 바뀌어도 이 카드를 계속 보이게 한다
     var collapse: () -> Void = {}  // 카드만 접는다 (고정한 세션의 ✕)
-    @State private var showAll = false
     @State private var reply = ""
 
     var body: some View {
@@ -541,14 +696,7 @@ struct PendingCard: View {
                 }
             }
             if !item.body.isEmpty {
-                Text(item.body)
-                    .font(.system(.caption, design: .monospaced))
-                    .lineLimit(showAll ? nil : 3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
-                    .onTapGesture { showAll.toggle() }
+                CardBody(summary: item.body, detail: item.detail)
             }
             if !item.can_answer {
                 Text(L("다른 버전의 MacAgency가 만든 요청이에요. 터미널에서 응답하세요.",
@@ -598,13 +746,52 @@ struct PendingCard: View {
     }
 }
 
+/// 카드 본문: 평소엔 요약 3줄, 누르면 전체 내용(detail)을 펼친다. 전체 내용이 없으면 요약을 끝까지 보여 준다
+struct CardBody: View {
+    let summary: String
+    let detail: String?
+    @State private var expanded = false
+
+    private var full: String {
+        if let detail = detail, !detail.isEmpty { return detail }
+        return summary
+    }
+
+    /// 더 볼 것이 있을 때만 펼치기를 보인다 (전체 내용이 요약과 다르거나, 요약이 3줄을 넘길 만큼 길 때)
+    private var hasMore: Bool {
+        full != summary || summary.count > 120 || summary.split(separator: "\n").count > 3
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(expanded ? full : summary)
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(expanded ? nil : 3)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if hasMore {
+                HStack(spacing: 2) {
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    Text(expanded ? L("접기", "Less") : L("펼치기", "More"))
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
+        .contentShape(Rectangle())
+        .onTapGesture { if hasMore { expanded.toggle() } }
+        .help(hasMore ? (expanded ? L("눌러서 접기", "Click to collapse") : L("눌러서 전체 보기", "Click to see everything")) : "")
+    }
+}
+
 /// 응답 시간이 지난 요청: 내용은 그대로 보여 주되 입력은 막고, 창으로 이동해 답하도록 빨간색으로 안내한다
 struct ExpiredCard: View {
     @EnvironmentObject var store: Store
     let agent: String
     let item: ExpiredItem
     var collapse: () -> Void = {}
-    @State private var showAll = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -625,14 +812,7 @@ struct ExpiredCard: View {
                 Text(item.project).font(.caption).foregroundStyle(.secondary)
             }
             if !item.body.isEmpty {
-                Text(item.body)
-                    .font(.system(.caption, design: .monospaced))
-                    .lineLimit(showAll ? nil : 3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
-                    .onTapGesture { showAll.toggle() }
+                CardBody(summary: item.body, detail: item.detail)
             }
             if item.actions.contains("allow") || item.actions.contains("deny") {
                 HStack {
@@ -1140,7 +1320,14 @@ struct SettingsView: View {
                     Spacer()
                     Button(L("MacAgency 종료", "Quit MacAgency")) { NSApplication.shared.terminate(nil) }.font(.caption)
                 }
-                .padding(.bottom, 10)
+                .padding(.bottom, BundleSetup.isBundled ? 0 : 10)
+                if BundleSetup.isBundled {  // 내려받은 앱: 설치한 것을 앱에서 지운다 (저장소에서 쓰면 install.py로)
+                    HStack {
+                        Spacer()
+                        Button(L("MacAgency 제거…", "Uninstall MacAgency…")) { BundleSetup.offerUninstall() }.font(.caption)
+                    }
+                    .padding(.bottom, 10)
+                }
             }
         }
     }
@@ -1434,6 +1621,7 @@ func snapshotIfRequested(_ store: Store) {
 
 @main
 struct MacAgencyApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = Store()
 
     init() {

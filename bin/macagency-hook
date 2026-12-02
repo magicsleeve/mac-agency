@@ -14,6 +14,7 @@ from pathlib import Path
 
 # 훅 프로세스의 cwd는 에이전트가 정하므로 패키지 경로는 실행 파일 위치로 고정한다
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.dont_write_bytecode = "/Contents/Resources/" in __file__  # 내려받은 앱 안에 __pycache__를 만들면 서명이 깨진다
 
 from macagency import client, hooks, launch, logs, paths, sessions  # noqa: E402
 from macagency.apps import agent_pid, guess_target_bundle  # noqa: E402

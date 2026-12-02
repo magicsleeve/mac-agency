@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 from macagency.i18n import t
 from macagency.model import PayloadError
 from macagency.protocol import v1
-from macagency.text import summarize_tool, title
+from macagency.text import summarize_tool, title, tool_detail
 
 AGENT = "antigravity"
 NAME = "antigravity/v1_5"
@@ -42,7 +42,8 @@ def to_request(event: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             raise PayloadError("PreToolUse에 toolCall.name이 없습니다")
         subtitle, body = summarize_tool(call["name"], call.get("args") or {})
         return v1.request("permission", AGENT, title(LABEL, cwd, t("permission_request")), body, subtitle=subtitle,
-                          actions=["allow", "deny"], timeout=1740, log={"hook": NAME, "tool": call["name"]}, **common)
+                          actions=["allow", "deny"], timeout=1740, detail=tool_detail(call["name"], call.get("args") or {}),
+                          log={"hook": NAME, "tool": call["name"]}, **common)
     if event == "Stop":
         return v1.request("stop", AGENT, title(LABEL, cwd, t("task_done")), t("finished"), subtitle=t("task_done"),
                           actions=["reply"], timeout=EVENTS[event]["timeout"] - 60, log={"hook": NAME}, **common)

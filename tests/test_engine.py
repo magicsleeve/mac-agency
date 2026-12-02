@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import threading
 import time
 import unittest
@@ -120,6 +121,29 @@ class EngineTests(unittest.TestCase):
             self.assertEqual((result.outcome, result.reason), ("skipped", "notify-only"))
             self.assertLess(time.monotonic() - started, 2)
             self.assertEqual(pending.load_pending(), [])
+
+    def test_command_started_in_terminal_cancels(self):
+        # transcript엔 아직 아무것도 없지만(REPL 명령·긴 명령) 터미널에서 승인해 명령이 실행되기 시작했다
+        with sandbox(output="", delay="30") as base:
+            transcript = base / "t.jsonl"
+            transcript.write_text("", encoding="utf-8")
+            command = "sleep 3 # it's macagency-test"
+            shells = []
+
+            def approve_in_terminal():
+                time.sleep(0.5)
+                quoted = command.replace("'", "'\"'\"'")  # Claude Code와 같은 이스케이프
+                shells.append(subprocess.Popen(["/bin/sh", "-c", "true && eval '%s' < /dev/null && pwd -P" % quoted]))
+            threading.Thread(target=approve_in_terminal, daemon=True).start()
+            watch = Watch("claude-transcript", {"path": str(transcript), "mode": "tool", "tool": "Bash",
+                                                "input": {"command": command}, "agent_pid": os.getpid()})
+            try:
+                result = engine.ask(request(watch=watch, cancel_on_focus=False))
+            finally:
+                for shell in shells:
+                    shell.kill()
+                    shell.wait()
+            self.assertEqual((result.outcome, result.reason), ("cancelled", "resolved-elsewhere"))
 
     def test_transcript_watch_cancels(self):
         with sandbox(output="", delay="30") as base:

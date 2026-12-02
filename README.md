@@ -21,6 +21,15 @@ Tell your agent:
 
 That's all. When the first notification shows up, click **Allow**.
 
+Or download the app:
+
+1. Unzip `MacAgency-<version>.zip` from Releases and open **MacAgency**.
+2. macOS says it can't check the app. Go to System Settings → Privacy & Security and click **Open Anyway**.
+   (The app isn't signed with an Apple developer ID. You only do this once per version.)
+3. Click **Install**. The app copies itself to `~/Applications` and connects to your agents.
+
+Uninstall from ⚙ Settings → **Uninstall MacAgency…**. Needs Command Line Tools for `python3`; the app offers to install them.
+
 ## Features
 
 <p align="center">

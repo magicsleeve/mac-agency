@@ -8,6 +8,8 @@
   install.py doctor
   install.py app install|uninstall [--dry-run]          메뉴 막대 앱 로그인 시 자동 실행
   install.py statusline install|uninstall [--dry-run]   Claude 사용량을 상태표시줄에서 기록
+  install.py bundle    [--statusline]                    내려받은 앱(MacAgency.app) 안에서: 설치·업데이트
+  install.py bundle-uninstall                            내려받은 앱 안에서: 훅·MCP·상태표시줄·앱 제거
 
 install은 에이전트의 현재 버전(<cmd> --version)을 읽어 그 버전 범위를 다루는 훅 변환기를 고르고,
 훅 명령에 변환기 이름을 고정해 등록한다(--hook codex/v0_172). 맞는 변환기가 없으면 설치를 거부한다.
@@ -29,6 +31,7 @@ from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+sys.dont_write_bytecode = "/Contents/Resources/" in str(ROOT)  # 내려받은 앱 안에 __pycache__를 만들면 서명이 깨진다
 
 from macagency import __version__, hooks, manifest, notifier, protocol, versions  # noqa: E402
 
@@ -363,7 +366,9 @@ def doctor() -> List[Dict[str, str]]:
 
 # ---------------------------------------------------------------- 메뉴 막대 앱 · 상태표시줄
 
-APP = (ROOT / "app/MacAgency.app").resolve()
+# 내려받은 앱: 이 파일이 MacAgency.app/Contents/Resources/runtime/install.py에 있다 (app/package.sh가 만든다)
+BUNDLED = ROOT.parent.name == "Resources" and ROOT.parents[1].name == "Contents"
+APP = ROOT.parents[2] if BUNDLED else (ROOT / "app/MacAgency.app").resolve()
 APP_LABEL = "com.emuggie.macagency.menubar"
 STATUSLINE = str((ROOT / "bin/macagency-statusline").resolve())
 
@@ -384,6 +389,8 @@ def _is_our_app(bundle: Path) -> bool:
 def _copy_app() -> None:
     """빌드한 앱을 ~/Applications로 복사한다. 그 자리에 다른 앱이 있으면 덮어쓰지 않는다."""
     target = installed_app()
+    if APP == target.resolve():  # 설치된 앱 안에서 실행 중 (내려받은 앱의 설치 2단계)
+        return
     if target.exists() and not _is_our_app(target):
         raise ConfigurationError("%s에 다른 앱이 있습니다 — 옮긴 뒤 다시 실행" % target)
     if target.exists():
@@ -549,6 +556,12 @@ def setup(agents, dry_run: bool, with_statusline: bool, emit=print) -> bool:
             return False
         step("✓", "테스트", "통과")
 
+    return _install_steps(agents, dry_run, with_statusline, step, emit, statusline_required=True)
+
+
+def _install_steps(agents, dry_run: bool, with_statusline: bool, step, emit, statusline_required: bool,
+                   app_operation: str = "install") -> bool:
+    """훅 설치 → 메뉴 막대 앱 → (Claude 사용량) → 점검. setup과 bundle이 함께 쓴다."""
     ok = True
     found = False
     for agent in agents:
@@ -581,7 +594,7 @@ def setup(agents, dry_run: bool, with_statusline: bool, emit=print) -> bool:
         step("·", "메뉴 막대", "빌드 후 ~/Applications에 설치 예정")
     else:
         try:
-            status = app("install", dry_run)["status"]
+            status = app(app_operation, dry_run)["status"]
             step("✓", "메뉴 막대", STATUS_TEXT.get(status, status))
         except (ConfigurationError, subprocess.CalledProcessError) as error:
             ok = False
@@ -592,8 +605,8 @@ def setup(agents, dry_run: bool, with_statusline: bool, emit=print) -> bool:
             status = statusline("install", dry_run)["status"]
             step("✓", "Claude 사용량", "상태표시줄 " + STATUS_TEXT.get(status, status))
         except ConfigurationError as error:
-            ok = False
-            step("✗", "Claude 사용량", str(error))
+            ok = ok and not statusline_required
+            step("✗" if statusline_required else "⚠", "Claude 사용량", str(error))
     else:
         step("·", "Claude 사용량", "건너뜀 (--statusline으로 켤 수 있음)")
 
@@ -608,6 +621,86 @@ def setup(agents, dry_run: bool, with_statusline: bool, emit=print) -> bool:
             emit("끝났습니다. 첫 알림이 뜨면 AgentNotifier 알림을 허용하고, 시스템 설정 → 알림 → AgentNotifier에서")
             emit("스타일을 '알림'으로 바꾸세요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용됩니다.")
     return ok
+
+
+# ---------------------------------------------------------------- 내려받은 앱으로 설치 (bundle)
+
+def _login_path() -> None:
+    """GUI 앱에서 실행되면 PATH가 짧아 node 기반 에이전트(codex, copilot)의 --version·mcp 명령이 실패한다.
+    사용자의 로그인 셸 PATH를 가져와 쓴다."""
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    try:
+        found = subprocess.run([shell, "-lic", 'printf "__PATH__%s" "$PATH"'], capture_output=True, text=True,
+                               timeout=15, check=False, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if "__PATH__" in found:
+        login = found.rsplit("__PATH__", 1)[1].strip()
+        if login:
+            os.environ["PATH"] = os.pathsep.join([login, os.environ.get("PATH", "")])
+
+
+def bundle_setup(with_statusline: bool, emit=print) -> bool:
+    """내려받은 앱(MacAgency.app)으로 설치·업데이트한다. 빌드·테스트는 하지 않는다.
+
+    1단계(내려받은 자리에서 실행): 앱을 ~/Applications로 복사하고, "인터넷에서 받음" 표시를 지운 뒤
+      (사용자가 이미 [그래도 열기]로 허용한 앱이다. 안의 알림 앱이 따로 막히지 않게) 복사본의 install.py로 2단계를 돌린다.
+      훅 명령이 복사본 안의 경로를 가리키게 하려는 것이다.
+    2단계(~/Applications의 앱 안에서 실행): 알림 앱 등록 → 훅·MCP → 자동 실행(이미 있으면 새 앱으로 재시작) → 점검.
+    """
+    def step(mark: str, subject: str, message: str) -> None:
+        emit("%s %-10s %s" % (mark, subject, message))
+
+    if not BUNDLED:
+        raise ConfigurationError("bundle은 내려받은 MacAgency.app 안에서만 씁니다. 저장소에서는 setup을 쓰세요")
+    target = installed_app()
+    if APP != target.resolve():
+        try:
+            _copy_app()
+        except (ConfigurationError, subprocess.CalledProcessError, OSError) as error:
+            step("✗", "앱 복사", str(error))
+            return False
+        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(target)], capture_output=True, check=False)
+        step("✓", "앱 복사", str(target))
+        args = [sys.executable, str(target / "Contents/Resources/runtime/install.py"), "bundle"]
+        result = subprocess.run(args + (["--statusline"] if with_statusline else []), capture_output=True, text=True,
+                                check=False, stdin=subprocess.DEVNULL)
+        for line in (result.stdout + result.stderr).rstrip().splitlines():
+            emit(line)
+        return result.returncode == 0
+
+    _login_path()
+    helper = ROOT / "notifier/AgentNotifier.app"
+    subprocess.run([LSREGISTER, "-f", str(helper)], capture_output=True, check=False)  # 알림 센터가 앱 이름·아이콘을 읽게
+    operation = "restart" if launch_agent_path().exists() else "install"  # 업데이트면 새 앱으로 다시 시작
+    return _install_steps(hooks.AGENTS, False, with_statusline, step, emit, statusline_required=False,
+                          app_operation=operation)
+
+
+def bundle_uninstall(emit=print) -> bool:
+    """내려받은 앱으로 설치한 것을 모두 지운다: 훅·MCP, (우리 것이면) 상태표시줄, 자동 실행, ~/Applications의 앱.
+    상태 폴더(설정·기록)는 남긴다."""
+    _login_path()
+    for agent in hooks.AGENTS:
+        result = uninstall_agent(agent, False)
+        changed = [r["path"] for r in result["results"] if r["status"] == "written"]
+        if changed:
+            emit("✓ %-10s 훅 제거 (%s)" % (agent, ", ".join(changed)))
+    if statusline("uninstall", False)["status"] == "written":
+        emit("✓ %-10s 상태표시줄 연결 해제" % "Claude 사용량")
+    # 이 명령을 부른 메뉴 막대 앱이 자동 실행(launchd)으로 떠 있을 수 있다. bootout하면 앱과 함께 이 프로세스도
+    # 끝날 수 있으니 파일을 먼저 지우고 마지막에 내린다
+    path = launch_agent_path()
+    if path.exists():
+        path.unlink()
+    _remove_app()
+    emit("✓ %-10s %s" % ("메뉴 막대", "자동 실행과 ~/Applications의 앱 제거"))
+    subprocess.run(["/bin/launchctl", "bootout", "gui/%d/%s" % (os.getuid(), APP_LABEL)], capture_output=True, check=False)
+    return True
+
+
+LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/"
+              "lsregister")
 
 
 # ---------------------------------------------------------------- CLI
@@ -635,10 +728,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         p_extra = sub.add_parser(name)
         p_extra.add_argument("action", choices=actions)
         p_extra.add_argument("--dry-run", action="store_true")
+    p_bundle = sub.add_parser("bundle")
+    p_bundle.add_argument("--statusline", action="store_true", help="Claude 사용량을 상태표시줄로 기록")
+    sub.add_parser("bundle-uninstall")
     args = parser.parse_args(argv)
     agents = hooks.AGENTS if getattr(args, "agent", "all") == "all" else (args.agent,)
     if args.operation == "setup":
         return 0 if setup(agents, args.dry_run, args.statusline) else 1
+    if args.operation in ("bundle", "bundle-uninstall"):
+        try:
+            done = bundle_setup(args.statusline) if args.operation == "bundle" else bundle_uninstall()
+        except ConfigurationError as error:
+            print("install.py: %s" % error, file=sys.stderr)
+            return 1
+        return 0 if done else 1
     try:
         if args.operation == "install":
             if args.hook and args.agent == "all":

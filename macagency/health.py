@@ -51,8 +51,9 @@ def _cleared() -> Dict[str, str]:
 def dismissable_warnings() -> List[Dict[str, str]]:
     """메뉴에서 ✕로 지울 수 있는 경고: {"key", "value", "text"}. clear_warning(key, value)로 지운다.
 
-    - 에이전트 업데이트("update:<agent>"): 설치 뒤 실행 파일이 바뀌었다. 써 보고 이상이 없으면 지운다.
-      지금 실행 파일 지문을 기억해 두고, 다시 바뀌면 또 알린다.
+    - 에이전트 업데이트("update:<agent>"): 설치 뒤 실행 파일이 바뀌었고, 새 버전이 설치한 변환기의 범위를 벗어났다.
+      범위 안이면 알리지 않는다(자동 업데이트가 잦은 에이전트의 소음을 막는다). 버전은 지문이 바뀔 때 뒤에서 한 번 읽는다.
+      지우면 지금 실행 파일 지문을 기억해 두고, 다시 바뀌면 또 확인한다.
     - 훅 오류("<agent>"): 에이전트(또는 훅)별 마지막 기록이 오류일 때만 알린다. 오류 뒤에 정상 처리된 기록이 있으면
       이미 회복된 것으로 본다. 지우면 그 시각까지의 오류를 숨기고, 그 뒤 새 오류는 다시 보인다. 로그 파일은 그대로 둔다.
     """
@@ -63,9 +64,21 @@ def dismissable_warnings() -> List[Dict[str, str]]:
         binary = info.get("binary")
         current = versions.fingerprint(binary) if binary and os.path.exists(binary) else None
         key = "update:" + agent
-        if current and current != info.get("fingerprint") and cleared.get(key) != current:
-            found.append({"key": key, "value": current,
-                          "text": t("agent_updated", lang, agent=agent, version=info.get("agent_version"))})
+        if not current or current == info.get("fingerprint") or cleared.get(key) == current:
+            continue
+        version = versions.cached_version(agent, current)
+        if version is None:
+            versions.check_later(agent)  # 몇 초 뒤 메뉴가 다시 그릴 때 결과가 반영된다
+            continue
+        try:
+            module = hooks.load(info.get("hook", ""))
+        except (LookupError, ImportError):
+            continue  # 변환기 없음은 위의 hook_missing 경고가 알린다
+        parsed = versions.parse(version)
+        if parsed and versions.in_range(parsed, module.MIN_VERSION, module.MAX_VERSION):
+            continue
+        found.append({"key": key, "value": current,
+                      "text": t("agent_update_out_of_range", lang, agent=agent, version=version or "?", hook=module.NAME)})
     latest = {}
     for entry in logs.tail(80):
         latest[str(entry.get("agent") or entry.get("hook") or "?")] = entry

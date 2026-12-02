@@ -10,6 +10,7 @@
   macagency pin expired <agent> <session>  시간이 지난 요청의 세션을 고정
   macagency expired clear <agent> <session>  시간 초과 표시를 지운다 (메뉴의 ✕)
   macagency warnings clear <key> <value>  경고를 지운다 (메뉴의 ✕: 훅 오류는 그 시각까지, 업데이트는 지금 실행 파일 기준)
+  macagency versions check <agent>  에이전트 버전을 읽어 실행 파일 지문과 함께 기억 (메뉴가 뒤에서 실행)
   macagency usage refresh-copilot  Copilot 한도를 gh로 GitHub에서 가져와 캐시 (메뉴가 뒤에서 실행)
   macagency launch <agent> <폴더>  새 터미널에서 에이전트를 실행하고 시작되면 고정 (launch.py)
   macagency version    macAgency·프로토콜·알림 앱 버전
@@ -22,6 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.dont_write_bytecode = "/Contents/Resources/" in __file__  # 내려받은 앱 안에 __pycache__를 만들면 서명이 깨진다
 
 from macagency import __version__, client, launch, menu, notifier, pins, protocol, sessions, settings  # noqa: E402
 from macagency.apps import guess_target_bundle  # noqa: E402
@@ -93,6 +95,11 @@ def main(argv) -> int:
         from macagency import health
 
         health.clear_warning(argv[3], argv[4])
+        return 0
+    if command == "versions" and argv[2:3] == ["check"] and len(argv) == 4:
+        from macagency import versions
+
+        print(json.dumps(versions.check(argv[3]), ensure_ascii=False))
         return 0
     if command == "usage" and argv[2:] == ["refresh-copilot"]:
         from macagency import github_quota

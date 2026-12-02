@@ -59,8 +59,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     "protocol_unsupported": {"ko": "{agent}: 변환기가 쓰는 프로토콜 v{version}를 지원하지 않습니다",
                              "en": "{agent}: protocol v{version} used by the hook module is not supported"},
     "binary_missing": {"ko": "{agent}: 실행 파일이 없어졌습니다", "en": "{agent}: executable is gone"},
-    "agent_updated": {"ko": "{agent} 업데이트됨 (설치 기준 {version}) — install.py doctor",
-                      "en": "{agent} was updated (installed for {version}) — run install.py doctor"},
+    "agent_update_out_of_range": {"ko": "{agent} {version}로 업데이트됨 — 변환기 {hook} 범위 밖, install.py install 다시 실행",
+                                  "en": "{agent} updated to {version}, outside {hook}'s range — rerun install.py install"},
     "installed_by_other_version": {"ko": "MacAgency {version} 기준으로 설치됨 — install.py install 다시 실행",
                                    "en": "Installed by MacAgency {version} — rerun install.py install"},
     # 메뉴에서 답장 입력 창

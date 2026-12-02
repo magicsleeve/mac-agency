@@ -70,5 +70,17 @@ class IntentTests(unittest.TestCase):
             self.assertEqual(request["subtitle"], "빌드 폴더를 지워 다시 빌드")
 
 
+class DetailTests(unittest.TestCase):
+    def test_full_text_and_tool_detail(self):
+        from macagency.text import DETAIL_LIMIT, full_text, tool_detail
+
+        message = "첫 줄 요약\n\n" + "\n".join("줄 %d" % i for i in range(300))
+        self.assertEqual(full_text(message), message.strip())  # 줄바꿈 그대로, 요약처럼 자르지 않는다
+        self.assertEqual(len(full_text("x" * (DETAIL_LIMIT + 50))), DETAIL_LIMIT)
+        long_command = "echo " + "a" * 500
+        self.assertEqual(tool_detail("Bash", {"command": long_command, "description": "d"}), "$ " + long_command)
+        self.assertIn('"file_path": "/x"', tool_detail("Write", {"file_path": "/x", "content": "c"}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.dont_write_bytecode = "/Contents/Resources/" in __file__  # 내려받은 앱 안에 __pycache__를 만들면 서명이 깨진다
 
 from macagency import pending  # noqa: E402
 from macagency.i18n import language, t  # noqa: E402
