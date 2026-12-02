@@ -1,6 +1,6 @@
 import Foundation
 
-/// macAgency 프로토콜 v1 (Python macagency/protocol/v1.py). 요청·결과의 wire 형식.
+/// macAgency 프로토콜 v1. 요청·결과의 wire 형식.
 public enum ProtocolV1 {
     public static let version = 1
     public static let current = 1

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 사용자 설정 (Python macagency/settings.py). 파일: <state_home>/settings.json {"schema": 1, "values": {...}}
+/// 사용자 설정. 파일: <state_home>/settings.json {"schema": 1, "values": {...}}
 /// 모르는 키나 형식이 틀린 값은 무시하고 기본값을 쓴다. 1단계는 읽기(load)와 요청 반영(apply)만 옮겼다.
 public enum UserSettings {
     static let schema = 1

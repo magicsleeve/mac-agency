@@ -1,6 +1,6 @@
 import Foundation
 
-/// 요금제 사용량 (Python macagency/usage.py). 키체인 없이 에이전트가 남긴 로컬 파일을 읽는다.
+/// 요금제 사용량. 키체인 없이 에이전트가 남긴 로컬 파일을 읽는다.
 /// 예외: Copilot 한도는 설정(usage.copilot_github)을 켰을 때만 gh로 GitHub에서 가져온다 (GithubQuota).
 /// 행: {"label", "percent": 숫자|null, "value", "resets_at": epoch초|null, "as_of": epoch초|null, "note"}
 public enum Usage {
@@ -184,7 +184,7 @@ public enum Usage {
     }
 }
 
-/// Copilot 한도: 사용자의 gh(GitHub CLI)로 GitHub에서 가져온다 (Python macagency/github_quota.py).
+/// Copilot 한도: 사용자의 gh(GitHub CLI)로 GitHub에서 가져온다.
 /// 인증은 gh가 하고 MacAgency는 응답만 읽는다 (토큰을 보거나 키체인에 접근하지 않는다).
 public enum GithubQuota {
     static let refreshSeconds = 600.0

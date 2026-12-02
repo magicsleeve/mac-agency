@@ -3,30 +3,38 @@
 How to install Mac Agency. If a user asks you to install it, follow these steps from the repository root.
 For what the app does, see [README.md](README.md).
 
+Mac Agency is a single macOS app (`MacAgency.app`). Installing copies it to `~/Applications`, and the agent hooks,
+the MCP server and the status line all point into that copy, so the repository can be moved or deleted afterwards.
+If the user already has a `MacAgency-<version>.zip` from Releases, they can just open the app and click **Install**;
+the steps below build the same app from source.
+
 ## Requirements
 
-- macOS, with any of Claude Code, Codex CLI, GitHub Copilot CLI or Antigravity CLI installed.
-- Command Line Tools for Xcode (`swiftc`, and the system `/usr/bin/python3`). Check with `xcode-select -p`.
+- macOS 13 or later, with any of Claude Code, Codex CLI, GitHub Copilot CLI or Antigravity CLI installed.
+- To build from source: Command Line Tools for Xcode (`swift`). Check with `xcode-select -p`.
   If it fails, run `xcode-select --install`, ask the user to click **Install** in the dialog, and wait until it finishes.
 
 ## Steps
 
-1. **Confirm the location.** The installed hooks and app point to this repository by absolute path.
-   If the repository is moved or deleted, Mac Agency stops working. Confirm with the user that it will stay here.
+1. **Build and test:**
+   ```sh
+   ./core/test.sh        # Swift tests
+   ./app/package.sh      # → dist/MacAgency.app and dist/MacAgency-<version>.zip
+   ```
 
 2. **Preview** and show the user what will change:
    ```sh
-   /usr/bin/python3 install.py setup --dry-run
+   dist/MacAgency.app/Contents/MacOS/macagency-cli install --dry-run
    ```
    Ask whether they want Claude Code usage shown in the menu (adds `--statusline`, which sets Claude Code's status line).
 
 3. **Install:**
    ```sh
-   /usr/bin/python3 install.py setup [--statusline] [--agent claude|codex|copilot|antigravity]
+   dist/MacAgency.app/Contents/MacOS/macagency-cli setup [--statusline]
    ```
-   It builds the apps, runs the tests, installs the agent hooks, registers the `macagency` MCP server
-   (lets the agent pin its own session; Claude Code, Codex and Copilot), installs the menu bar app to `~/Applications`
-   (starts at login), and runs a health check. Changed config files are backed up as `<file>.<timestamp>.bak`.
+   It copies the app to `~/Applications`, installs the agent hooks, registers the `macagency` MCP server
+   (lets the agent pin its own session; Claude Code, Codex and Copilot), starts the menu bar app at login,
+   and runs a health check. Changed config files are backed up as `<file>.<timestamp>.bak`.
    It never overwrites something it doesn't own: if a step is refused (✗), stop and show the message to the user.
 
 4. **Tell the user:**
@@ -36,14 +44,16 @@ For what the app does, see [README.md](README.md).
 
 ## Update
 
-After pulling a new version, run step 3 again.
+After pulling a new version, run steps 1 and 3 again. The installed app is replaced and restarted.
 
 ## Uninstall
 
 ```sh
-/usr/bin/python3 install.py uninstall        # agent hooks and the MCP server
-/usr/bin/python3 install.py app uninstall    # menu bar app and login item
-/usr/bin/python3 install.py statusline uninstall
+~/Applications/MacAgency.app/Contents/MacOS/macagency-cli remove
 ```
 
-Each command accepts `--dry-run`. Mac Agency never reads or writes the macOS keychain and makes no network requests.
+Or ⚙ Settings → **Uninstall MacAgency…** in the menu. It removes the hooks, the MCP server, the status line, the login item
+and the app; settings and history in `~/Library/Application Support/macagency` are kept.
+
+Mac Agency never reads or writes the macOS keychain. The only network request is the optional Copilot limit lookup through
+the user's own `gh` (Settings → Usage).

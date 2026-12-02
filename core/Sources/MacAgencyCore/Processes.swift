@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// 에이전트가 떠 있는 앱(터미널/IDE)을 찾고, 맨 앞 앱과 프로세스를 확인한다 (Python macagency/apps.py).
+/// 에이전트가 떠 있는 앱(터미널/IDE)을 찾고, 맨 앞 앱과 프로세스를 확인한다.
 public enum Processes {
     static let terminalBundles: [(String, String)] = [
         ("apple_terminal", "com.apple.Terminal"),
@@ -43,6 +43,7 @@ public enum Processes {
 
     /// 이 프로세스(훅 또는 MCP 서버)를 실행한 에이전트 프로세스의 PID
     public static func agentPID(_ ctx: Context) -> Int? {
+        if let pid = ctx.environment["MACAGENCY_AGENT_PID"] { return Int(pid) }  // 테스트용
         if ctx.frontmostOverride != nil { return nil }  // 테스트: 실제 프로세스를 뒤지지 않는다
         var pid = getppid()
         for _ in 0..<6 {
@@ -56,10 +57,11 @@ public enum Processes {
 
     /// 명령을 실행해 출력을 돌려준다 (timeout초가 지나면 끝낸다)
     static func output(_ executable: String, _ arguments: [String], timeout: Double = 3, includeErrors: Bool = false,
-                       status: UnsafeMutablePointer<Int32>? = nil) -> String {
+                       status: UnsafeMutablePointer<Int32>? = nil, environment: [String: String]? = nil) -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if let environment { process.environment = environment }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = includeErrors ? pipe : FileHandle.nullDevice
@@ -127,7 +129,7 @@ final class Child {
 
     /// captureOutput: stdout을 읽는다(아니면 /dev/null). newSession: 새 세션으로 떼어 낸다 (기다리지 않는 알림)
     static func spawn(_ path: String, _ arguments: [String], captureOutput: Bool, newSession: Bool = false,
-                      directory: String? = nil) -> Child? {
+                      directory: String? = nil, environment: [String: String]? = nil) -> Child? {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -146,11 +148,24 @@ final class Child {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        if newSession { posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID)) }
+        // 훅은 SIGTERM을 무시하도록 바꿔 둔다(PendingRequest). 무시 설정은 자식에게 물려져 알림 앱이 종료 신호를 못 받으므로 기본값으로 돌린다
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        sigaddset(&defaults, SIGTERM)
+        sigaddset(&defaults, SIGINT)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        // 백그라운드 스레드(Dispatch)는 신호를 막아 둔다. 막힌 신호 마스크도 자식에게 물려지므로 비운다
+        var unblocked = sigset_t()
+        sigemptyset(&unblocked)
+        posix_spawnattr_setsigmask(&attributes, &unblocked)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | (newSession ? POSIX_SPAWN_SETSID : 0)))
         let argv: [UnsafeMutablePointer<CChar>?] = ([path] + arguments).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
+        let envp: [UnsafeMutablePointer<CChar>?]? = environment.map { $0.map { strdup("\($0.key)=\($0.value)") } + [nil] }
+        defer { envp?.forEach { free($0) } }
         var pid: pid_t = 0
-        let status = posix_spawn(&pid, path, &actions, &attributes, argv, environ)
+        let status = envp.map { posix_spawn(&pid, path, &actions, &attributes, argv, $0) }
+            ?? posix_spawn(&pid, path, &actions, &attributes, argv, environ)
         if captureOutput { close(fds[1]) }
         guard status == 0 else {
             if captureOutput { close(fds[0]) }

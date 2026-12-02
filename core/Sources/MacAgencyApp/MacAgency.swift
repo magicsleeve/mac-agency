@@ -1,7 +1,7 @@
 // macAgency 메뉴 막대 앱.
 //
-// 화면만 그린다. 무엇을 보여줄지는 `bin/macagency menu-state`(Python)가 JSON으로 정하고,
-// 버튼은 `bin/macagency-respond`를 실행한다. 키체인·네트워크에 접근하지 않는다.
+// 화면만 그린다. 무엇을 보여줄지는 MacAgencyCore의 MenuState.build가 JSON으로 정하고,
+// 버튼은 MacAgencyCore(Pending.respond 등)를 부른다. 키체인에 접근하지 않는다.
 // 대기열 폴더가 바뀌면 즉시, 메뉴가 열려 있는 동안엔 30초마다 다시 읽는다.
 import AppKit
 import MacAgencyCore
@@ -60,7 +60,7 @@ enum SettingValue: Decodable, Equatable {
 
 // MARK: - 언어 (한국어·영어)
 
-/// 화면 언어. Python(menu-state의 "language")이 설정·시스템 언어로 정한 값을 따른다. 읽기 전엔 시스템 언어.
+/// 화면 언어. 화면 상태의 "language"(설정·시스템 언어로 정한 값)를 따른다. 읽기 전엔 시스템 언어.
 var appLanguage: String = Locale.preferredLanguages.first(where: { $0.hasPrefix("ko") || $0.hasPrefix("en") })
     .map { $0.hasPrefix("ko") ? "ko" : "en" } ?? "en"
 
@@ -170,12 +170,9 @@ struct PinState: Decodable, Identifiable {
 // MARK: - 실행 도우미
 
 enum Paths {
-    static let root: String = {
-        if let configured = Bundle.main.object(forInfoDictionaryKey: "MacAgencyRoot") as? String { return configured }
-        if let runtime = BundleSetup.runtime { return runtime }  // 내려받은 앱: 앱 안의 Python 코드
-        return FileManager.default.currentDirectoryPath
-    }()
-    // Python 쪽(macagency/paths.py)과 같은 환경변수를 따른다 (테스트용)
+    /// 저장소에서 빌드한 앱만 저장소 경로를 안다 (알림 앱을 거기서 찾는다). 내려받은 앱은 nil
+    static let root: String? = Bundle.main.object(forInfoDictionaryKey: "MacAgencyRoot") as? String
+    // 핵심 로직(Context)과 같은 환경변수를 따른다 (테스트용)
     static let env = ProcessInfo.processInfo.environment
     static let stateHome = env["MACAGENCY_HOME"] ?? NSHomeDirectory() + "/Library/Application Support/macagency"
     static let pending = env["MACAGENCY_STATE_DIR"] ?? stateHome + "/pending"
@@ -184,64 +181,26 @@ enum Paths {
 
 // MARK: - 내려받은 앱의 설치·제거
 
-/// app/package.sh로 만든 앱은 Python 코드(install.py, bin/, macagency/)와 알림 앱을 Contents/Resources/runtime에 담고 있다.
-/// 처음 열면 ~/Applications로 자기를 복사하고 훅·자동 실행을 설치한다(install.py bundle). 저장소에서 빌드한 앱은 해당 없음.
+/// app/package.sh로 만든 앱은 훅(Contents/MacOS/macagency-hook), 명령(macagency), 알림 앱(Contents/Helpers)을 담고 있다.
+/// 처음 열면 ~/Applications로 자기를 복사하고 훅·자동 실행을 설치한다(Installer.setup). 저장소 개발용 빌드는 해당 없음.
 enum BundleSetup {
-    static let runtime: String? = {
-        guard Bundle.main.object(forInfoDictionaryKey: "MacAgencyRoot") == nil,
-              let resources = Bundle.main.resourcePath else { return nil }
-        let path = resources + "/runtime"
-        return FileManager.default.fileExists(atPath: path + "/install.py") ? path : nil
-    }()
-    static var isBundled: Bool { runtime != nil }
-    static let installedPath = NSHomeDirectory() + "/Applications/MacAgency.app"
-    static let launchAgent = NSHomeDirectory() + "/Library/LaunchAgents/com.emuggie.macagency.menubar.plist"
+    static var isBundled: Bool {
+        Paths.root == nil && FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/Contents/MacOS/macagency-hook")
+    }
+    static var installer: Installer { Installer(ctx: coreContext) }
 
     /// 내려받은 자리(다운로드 폴더, 앱 이동 보호로 옮겨진 임시 경로 포함)에서 열었거나, 아직 자동 실행이 설치되지 않았다
     static var needsSetup: Bool {
         guard isBundled else { return false }
         let here = URL(fileURLWithPath: Bundle.main.bundlePath).resolvingSymlinksInPath().path
-        let installed = URL(fileURLWithPath: installedPath).resolvingSymlinksInPath().path
-        return here != installed || !FileManager.default.fileExists(atPath: launchAgent)
-    }
-
-    static func run(_ executable: String, _ args: [String]) -> (Int32, String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = args
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = out
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return (-1, error.localizedDescription) }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
-    }
-
-    static func installer(_ args: [String]) -> (Int32, String) {
-        run("/usr/bin/python3", [(runtime ?? "") + "/install.py"] + args)
-    }
-
-    /// /usr/bin/python3는 Command Line Tools가 있어야 동작한다 (없으면 설치 창만 뜬다)
-    static func developerToolsReady() -> Bool {
-        run("/usr/bin/xcode-select", ["-p"]).0 == 0
+        let installed = URL(fileURLWithPath: installer.installedApp).resolvingSymlinksInPath().path
+        return here != installed || !FileManager.default.fileExists(atPath: installer.launchAgentPath)
     }
 
     @MainActor static func offerSetup() {
         guard needsSetup else { return }
         NSApp.activate(ignoringOtherApps: true)
-        guard developerToolsReady() else {
-            let alert = NSAlert()
-            alert.messageText = L("Command Line Tools가 필요해요", "Command Line Tools required")
-            alert.informativeText = L("MacAgency는 macOS 기본 python3로 동작해요. 설치 창을 띄울게요. [설치]를 누르고, 끝나면 MacAgency를 다시 여세요.",
-                                      "MacAgency runs on the macOS python3. An installer will open: click Install, then open MacAgency again when it finishes.")
-            alert.addButton(withTitle: L("확인", "OK"))
-            alert.runModal()
-            _ = run("/usr/bin/xcode-select", ["--install"])
-            exit(1)
-        }
-        let updating = FileManager.default.fileExists(atPath: launchAgent)
+        let updating = FileManager.default.fileExists(atPath: installer.launchAgentPath)
         let alert = NSAlert()
         alert.messageText = updating ? L("MacAgency 업데이트", "Update MacAgency") : L("MacAgency 설치", "Install MacAgency")
         alert.informativeText = L("""
@@ -261,17 +220,21 @@ enum BundleSetup {
         alert.addButton(withTitle: updating ? L("업데이트", "Update") : L("설치", "Install"))
         alert.addButton(withTitle: L("종료", "Quit"))
         guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
-        let args = ["bundle"] + (statusLine.state == .on ? ["--statusline"] : [])
-        runWithProgress(L("설치하는 중…", "Installing…"), args) { status, output in
+        let withStatusline = statusLine.state == .on
+        let source = Bundle.main.bundlePath
+        runWithProgress(L("설치하는 중…", "Installing…"), { emit in
+            var setup = installer
+            return setup.setup(from: source, statusline: withStatusline, emit: emit)
+        }) { ok, output in
             let done = NSAlert()
-            done.messageText = status == 0 ? L("설치했어요", "Installed") : L("설치하지 못했어요", "Installation failed")
-            done.informativeText = status == 0
+            done.messageText = ok ? L("설치했어요", "Installed") : L("설치하지 못했어요", "Installation failed")
+            done.informativeText = ok
                 ? L("메뉴 막대의 로봇 아이콘을 눌러 보세요. 첫 알림이 뜨면 허용하고, 시스템 설정 → 알림 → AgentNotifier에서 스타일을 '알림'으로 바꾸세요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용돼요.",
                     "Click the robot in the menu bar. Allow notifications when the first one appears, and set System Settings → Notifications → AgentNotifier to Alerts. Restart agent sessions that are already running.")
                 : L("아래 내용을 확인하세요.", "See the details below.")
             done.accessoryView = outputView(output)
             done.runModal()
-            exit(status == 0 ? 0 : 1)  // 설치된 앱은 자동 실행(launchd)으로 이미 떠 있다
+            exit(ok ? 0 : 1)  // 설치된 앱은 자동 실행(launchd)으로 이미 떠 있다
         }
     }
 
@@ -285,17 +248,16 @@ enum BundleSetup {
         alert.addButton(withTitle: L("제거", "Uninstall"))
         alert.addButton(withTitle: L("취소", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        runWithProgress(L("제거하는 중…", "Uninstalling…"), ["bundle-uninstall"]) { status, output in
-            let done = NSAlert()
-            done.messageText = status == 0 ? L("제거했어요", "Uninstalled") : L("일부를 제거하지 못했어요", "Some parts were not removed")
-            done.accessoryView = outputView(output)
-            done.runModal()
-            exit(0)
-        }
+        // 마지막에 자동 실행을 내리면서 이 앱도 끝난다 (Installer.remove)
+        runWithProgress(L("제거하는 중…", "Uninstalling…"), { emit in
+            var remover = installer
+            remover.remove(emit: emit)
+            return true
+        }) { _, _ in exit(0) }
     }
 
-    @MainActor private static func runWithProgress(_ title: String, _ args: [String],
-                                                   then: @escaping @MainActor (Int32, String) -> Void) {
+    @MainActor private static func runWithProgress(_ title: String, _ work: @escaping (@escaping (String) -> Void) -> Bool,
+                                                   then: @escaping @MainActor (Bool, String) -> Void) {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 70), styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = "MacAgency"
         let spinner = NSProgressIndicator(frame: NSRect(x: 20, y: 22, width: 24, height: 24))
@@ -308,10 +270,13 @@ enum BundleSetup {
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         Task.detached {
-            let (status, output) = installer(args)
+            final class Lines: @unchecked Sendable { var text = "" }
+            let lines = Lines()
+            let ok = work { line in lines.text += line + "\n" }
+            let output = lines.text
             await MainActor.run {
                 panel.close()
-                then(status, output)
+                then(ok, output)
             }
         }
     }
@@ -335,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// 핵심 로직(MacAgencyCore)의 환경. 상태 폴더 등은 Python 쪽과 같은 환경변수를 따른다
+/// 핵심 로직(MacAgencyCore)의 환경. 상태 폴더 등은 환경변수(MACAGENCY_HOME 등)로 바꿀 수 있다 (테스트·화면 확인)
 let coreContext = Context(executable: Bundle.main.executablePath ?? CommandLine.arguments[0], root: Paths.root)
 
 /// 핵심 로직을 메인 스레드 밖에서 부른다. 실패하면 false
@@ -1312,7 +1277,7 @@ struct SettingsView: View {
                     Button(L("MacAgency 종료", "Quit MacAgency")) { NSApplication.shared.terminate(nil) }.font(.caption)
                 }
                 .padding(.bottom, BundleSetup.isBundled ? 0 : 10)
-                if BundleSetup.isBundled {  // 내려받은 앱: 설치한 것을 앱에서 지운다 (저장소에서 쓰면 install.py로)
+                if BundleSetup.isBundled {  // 내려받은 앱: 설치한 것을 앱에서 지운다
                     HStack {
                         Spacer()
                         Button(L("MacAgency 제거…", "Uninstall MacAgency…")) { BundleSetup.offerUninstall() }.font(.caption)
@@ -1610,7 +1575,6 @@ func snapshotIfRequested(_ store: Store) {
     }
 }
 
-@main
 struct MacAgencyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = Store()

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 내부 표현 (Python macagency/model.py). 훅 변환기와 엔진 사이의 wire 형식(Protocol.swift)과 분리돼 있다.
+/// 내부 표현. 훅 변환기와 엔진 사이의 wire 형식(Protocol.swift)과 분리돼 있다.
 public let kinds = ["permission", "stop"]
 public let allActions = ["allow", "always", "deny", "reply"]
 public let focusPolicies = ["defer", "skip"]

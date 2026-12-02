@@ -1,6 +1,6 @@
 // swift-tools-version:5.9
-// MacAgency 핵심 로직(Swift)과 메뉴 막대 앱. Python 구현(macagency/)을 단계적으로 옮긴다.
-// 1단계: 훅 실행 경로. 2단계: 메뉴 막대 앱이 쓰는 부분(화면 상태·사용량·설정·고정·새 세션·응답).
+// MacAgency: 핵심 로직(MacAgencyCore), 에이전트 훅(macagency-hook), 설치기·MCP 서버·상태표시줄 명령(macagency-cli),
+// 메뉴 막대 앱(MacAgency). app/package.sh가 한 앱(MacAgency.app)으로 묶는다.
 import PackageDescription
 
 let package = Package(
@@ -9,13 +9,14 @@ let package = Package(
     products: [
         .library(name: "MacAgencyCore", targets: ["MacAgencyCore"]),
         .executable(name: "macagency-hook", targets: ["macagency-hook"]),
-        .executable(name: "macagency", targets: ["macagency"]),
+        // 앱 실행 파일 MacAgency와 대소문자만 다르면 같은 파일이 된다(APFS 기본). 그래서 -cli를 붙인다
+        .executable(name: "macagency-cli", targets: ["macagency-cli"]),
         .executable(name: "MacAgency", targets: ["MacAgencyApp"]),
     ],
     targets: [
         .target(name: "MacAgencyCore"),
         .executableTarget(name: "macagency-hook", dependencies: ["MacAgencyCore"]),
-        .executableTarget(name: "macagency", dependencies: ["MacAgencyCore"]),
+        .executableTarget(name: "macagency-cli", dependencies: ["MacAgencyCore"]),
         // 메뉴 막대 앱 (app/build.sh가 MacAgency.app으로 묶는다)
         .executableTarget(name: "MacAgencyApp", dependencies: ["MacAgencyCore"]),
         .testTarget(name: "MacAgencyCoreTests", dependencies: ["MacAgencyCore"], exclude: ["Golden"]),

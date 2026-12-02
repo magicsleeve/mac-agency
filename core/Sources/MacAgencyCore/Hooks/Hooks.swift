@@ -10,7 +10,7 @@ public struct EventSpec {
     }
 }
 
-/// 에이전트별·버전별 훅 변환기 (Python macagency/hooks/). 에이전트 입력 ↔ macAgency 프로토콜 변환만 한다.
+/// 에이전트별·버전별 훅 변환기. 에이전트 입력 ↔ macAgency 프로토콜 변환만 한다.
 public protocol HookModule {
     var agent: String { get }
     var name: String { get }
@@ -55,9 +55,22 @@ public enum Hooks {
         let agent = name.split(separator: "/").first.map(String.init) ?? ""
         return registry[agent]?.first { $0.name == name }
     }
+
+    public static func modules(_ agent: String) -> [HookModule] { registry[agent] ?? [] }
+
+    /// 설치된 에이전트 버전을 다루는 변환기. 없으면 nil
+    public static func resolve(_ agent: String, _ version: String?) -> HookModule? {
+        guard let parsed = Versions.parse(version) else { return nil }
+        return modules(agent).first { Versions.inRange(parsed, $0.minVersion, $0.maxVersion) }
+    }
+
+    /// 설치할 이벤트 전체: 알림 이벤트 + 상태 이벤트
+    public static func installedEvents(_ module: HookModule) -> [(String, EventSpec)] {
+        module.events + module.statusEvents.filter { status in !module.events.contains { $0.0 == status.0 } }
+    }
 }
 
-/// 훅 진입점 (Python bin/macagency-hook). 어떤 오류가 나도 결정 없이 끝낸다(fail-open).
+/// 훅 진입점. 어떤 오류가 나도 결정 없이 끝낸다(fail-open).
 public enum HookRunner {
     static let captureKeep = 20
 

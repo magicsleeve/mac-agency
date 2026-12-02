@@ -1,6 +1,6 @@
 import Foundation
 
-/// 에이전트와 무관한 처리: 대기열 등록, 포커스 감지, 알림, 응답 대기, 로그 (Python macagency/engine.py).
+/// 에이전트와 무관한 처리: 대기열 등록, 포커스 감지, 알림, 응답 대기, 로그.
 public enum Engine {
     static let pollSeconds = 0.3
     static let detachedTimeout = 600.0  // 기다리지 않는 알림이 화면에 남는 시간

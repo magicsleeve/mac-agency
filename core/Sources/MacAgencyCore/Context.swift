@@ -1,6 +1,6 @@
 import Foundation
 
-/// 환경: 파일 위치와 테스트용 덮어쓰기. Python macagency/paths.py와 같은 환경변수를 따른다.
+/// 환경: 파일 위치와 테스트용 덮어쓰기 (MACAGENCY_HOME, MACAGENCY_STATE_DIR, MACAGENCY_LOG_FILE, MACAGENCY_NOTIFIER 등).
 /// 전역 상태 대신 값으로 넘겨서, 테스트가 병렬로 돌아도 서로 섞이지 않는다.
 public struct Context {
     public var environment: [String: String]

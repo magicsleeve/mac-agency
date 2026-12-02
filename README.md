@@ -28,7 +28,7 @@ Or download the app:
    (The app isn't signed with an Apple developer ID. You only do this once per version.)
 3. Click **Install**. The app copies itself to `~/Applications` and connects to your agents.
 
-Uninstall from ⚙ Settings → **Uninstall MacAgency…**. Needs Command Line Tools for `python3`; the app offers to install them.
+Uninstall from ⚙ Settings → **Uninstall MacAgency…**. Nothing else to install: the app has everything it needs.
 
 ## Features
 

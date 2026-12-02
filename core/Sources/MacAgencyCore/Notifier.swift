@@ -1,6 +1,6 @@
 import Foundation
 
-/// Swift 알림 앱(AgentNotifier.app) 호출과 출력 해석 (Python macagency/notifier.py).
+/// Swift 알림 앱(AgentNotifier.app) 호출과 출력 해석.
 /// v1 출력: allow | always | deny | click | dismissed | timeout | unauthorized | reply:<텍스트(줄바꿈은 \n)>
 public enum Notifier {
     public static let protocolVersion = 1
@@ -55,7 +55,8 @@ public enum Notifier {
 
     /// 알림을 띄운다. detached면 출력을 받지 않는다 (기다리지 않는 알림)
     static func show(_ request: Request, timeout: Double, detached: Bool = false, _ ctx: Context) -> Child? {
-        Child.spawn(path(ctx), arguments(request, timeout: timeout, ctx), captureOutput: !detached, newSession: detached)
+        Child.spawn(path(ctx), arguments(request, timeout: timeout, ctx), captureOutput: !detached, newSession: detached,
+                    environment: ctx.environment)
     }
 
     public static func parse(_ output: String) -> HookResult {

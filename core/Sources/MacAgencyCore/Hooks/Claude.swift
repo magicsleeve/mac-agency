@@ -1,6 +1,6 @@
 import Foundation
 
-/// Claude Code 2.1.x 훅 변환기 (Python macagency/hooks/claude/v2_1.py).
+/// Claude Code 2.1.x 훅 변환기.
 /// PermissionRequest: 터미널 프롬프트가 훅과 동시에 뜨고, 다른 곳에서 응답해도 훅은 끝나지 않는다.
 ///   그래서 transcript를 감시해 응답되면 알림을 거둔다.
 /// Stop: {"decision":"block","reason":...}를 내면 멈추지 않고 reason을 다음 지시로 이어간다.

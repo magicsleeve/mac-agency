@@ -28,7 +28,7 @@ macOS에서 **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, **Antigravit
    (Apple 개발자 서명이 없는 앱이라서입니다. 버전마다 한 번만 하면 됩니다.)
 3. **설치**를 누르면 앱이 `~/Applications`로 옮겨지고 에이전트에 연결됩니다.
 
-제거는 ⚙ 설정 → **MacAgency 제거…**. `python3`를 쓰므로 Command Line Tools가 필요하고, 없으면 앱이 설치 창을 띄웁니다.
+제거는 ⚙ 설정 → **MacAgency 제거…**. 따로 설치할 것은 없습니다. 필요한 것이 모두 앱 안에 있습니다.
 
 ## 기능
 

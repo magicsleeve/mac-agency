@@ -1,6 +1,6 @@
 import Foundation
 
-/// 메뉴 막대 앱이 그릴 화면 상태 (Python macagency/menu.py, schema 1). 앱은 판단하지 않고 이것만 그린다.
+/// 메뉴 막대 앱이 그릴 화면 상태. 앱은 판단하지 않고 이것만 그린다.
 public enum MenuState {
     public static let schema = 1
     static let agents = [("claude", "Claude"), ("codex", "Codex"), ("copilot", "Copilot"), ("antigravity", "Antigravity")]

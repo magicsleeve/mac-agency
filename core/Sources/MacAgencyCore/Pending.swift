@@ -1,10 +1,10 @@
 import Foundation
 
-/// 훅(엔진)과 메뉴 막대가 공유하는 대기열 (Python macagency/pending.py).
+/// 훅(엔진)과 메뉴 막대가 공유하는 대기열.
 /// 대기 항목 <id>.json 과 응답 <id>.response 는 모두 "schema" 번호를 가진다.
 public enum Pending {
     public static let schema = 1
-    public static let version = "2.0.0"  // 대기 항목의 "macagency" (Python macagency.__version__)
+    public static let version = "2.0.0"  // 대기 항목의 "macagency"
     static let responses = ["allow", "always", "deny", "click", "reply", "dismiss"]
     /// 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기
     static let alwaysAllowed = ["click", "dismiss"]
@@ -73,7 +73,7 @@ public enum Pending {
         try Files.atomicWrite(path, JSON.object(response).dumps() + "\n")
     }
 
-    /// 메뉴에서 응답한다 (Python bin/macagency-respond). click이면 대상 앱을 앞으로 가져온다
+    /// 메뉴에서 응답한다. click이면 대상 앱을 앞으로 가져온다
     public static func respond(_ id: String, _ action: String, text: String = "", _ ctx: Context) throws {
         guard let entry = find(id, ctx) else { throw CommandError("대기 중인 요청을 찾을 수 없습니다.") }
         if action == "reply" && text.pyStrip.isEmpty { return }  // 취소

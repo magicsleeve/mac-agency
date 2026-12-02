@@ -1,6 +1,6 @@
 import Foundation
 
-/// 설치 기록(installed.json) (Python macagency/manifest.py)
+/// 설치 기록(installed.json)
 public enum Manifest {
     static let schema = 1
 
@@ -16,9 +16,16 @@ public enum Manifest {
     }
 
     static func agents(_ ctx: Context) -> JSONObject { load(ctx)["agents"]?.object ?? [:] }
+
+    static func save(_ data: JSONObject, _ ctx: Context) throws {
+        var data = data
+        data["schema"] = .int(schema)
+        data["unreadable_schema"] = nil
+        try Files.atomicWrite(path(ctx), JSON.object(data).dumps(indent: 2) + "\n")
+    }
 }
 
-/// 에이전트 실행 파일 찾기, 버전 읽기, 업데이트 감지용 지문 (Python macagency/versions.py)
+/// 에이전트 실행 파일 찾기, 버전 읽기, 업데이트 감지용 지문
 public enum Versions {
     static let binaries = ["claude": "claude", "codex": "codex", "copilot": "copilot", "antigravity": "agy"]
     static let extraPath = ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
@@ -45,7 +52,9 @@ public enum Versions {
 
     public static func findBinary(_ agent: String, _ ctx: Context) -> String? {
         guard let name = binaries[agent] else { return nil }
-        let search = extraPath.map { ctx.expand($0) } + (ctx.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        // 테스트(MACAGENCY_FRONTMOST)에서는 이 Mac에 깔린 에이전트를 찾지 않도록 PATH만 본다
+        let extra = ctx.frontmostOverride == nil ? extraPath.map { ctx.expand($0) } : []
+        let search = (ctx.environment["PATH"] ?? "").split(separator: ":").map(String.init) + extra
         for directory in search where !directory.isEmpty {
             let candidate = directory + "/" + name
             if FileManager.default.isExecutableFile(atPath: candidate), !Files.isDirectory(candidate) { return candidate }
@@ -74,7 +83,9 @@ public enum Versions {
         let binary = findBinary(agent, ctx)
         var info: JSONObject = ["binary": binary.map { .string($0) } ?? .null, "version": .null,
                                 "fingerprint": fingerprint(binary).map { .string($0) } ?? .null]
-        if let binary, let version = parse(Processes.output(binary, ["--version"], timeout: 20, includeErrors: true)) {
+        // node 기반 에이전트(codex, copilot)는 PATH에 node가 있어야 버전을 읽는다
+        if let binary, let version = parse(Processes.output(binary, ["--version"], timeout: 20, includeErrors: true,
+                                                             environment: ctx.environment)) {
             info["version"] = .string(text(version))
         }
         return info
@@ -106,7 +117,7 @@ public enum Background {
     public static var run: (@escaping () -> Void) -> Void = { work in DispatchQueue.global(qos: .utility).async(execute: work) }
 }
 
-/// 메뉴 막대용 빠른 상태 점검 (Python macagency/health.py). 파일 몇 개와 stat만, 에이전트 명령은 실행하지 않는다
+/// 메뉴 막대용 빠른 상태 점검. 파일 몇 개와 stat만, 에이전트 명령은 실행하지 않는다
 public enum Health {
     static let alertReasons = ["unrecognized-payload", "protocol-error", "hook-error", "hook-missing", "no-notifier",
                                "unauthorized", "unsupported-protocol"]

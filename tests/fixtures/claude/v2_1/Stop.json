@@ -1,8 +1,0 @@
-{
-  "hook_event_name": "Stop",
-  "session_id": "claude-session-123",
-  "cwd": "/tmp/project",
-  "transcript_path": "/tmp/claude.jsonl",
-  "stop_hook_active": false,
-  "last_assistant_message": "작업을 마쳤습니다."
-}

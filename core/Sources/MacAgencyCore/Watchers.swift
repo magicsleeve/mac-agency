@@ -1,6 +1,6 @@
 import Foundation
 
-/// 알림이 떠 있는 동안 '다른 곳에서 이미 응답했는지' 감시한다 (Python macagency/watchers.py).
+/// 알림이 떠 있는 동안 '다른 곳에서 이미 응답했는지' 감시한다.
 protocol Watcher {
     mutating func poll() -> String?
 }

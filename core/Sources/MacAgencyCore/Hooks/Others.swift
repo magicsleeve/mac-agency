@@ -1,12 +1,12 @@
 import Foundation
 
-/// payload[key]가 참(Python truthy)인 문자열이면 그 값, 아니면 ""
+/// payload[key]가 참인 문자열이면 그 값, 아니면 ""
 func text(_ payload: JSONObject, _ key: String) -> String {
     guard let value = payload[key], value.truthy else { return "" }
     return value.pythonStr
 }
 
-/// Codex CLI 0.172 훅 변환기 (Python macagency/hooks/codex/v0_172.py).
+/// Codex CLI 0.172 훅 변환기.
 /// PermissionRequest가 Codex 자체 승인 프롬프트보다 먼저 실행되는지 확인되지 않아,
 /// 대상 앱을 보고 있으면 알림 없이 바로 넘기고(skip), 알림 중 돌아오면 거둔다.
 public struct CodexV0_172: HookModule {
@@ -73,7 +73,7 @@ public struct CodexV0_172: HookModule {
     }
 }
 
-/// GitHub Copilot CLI 1.0.x 훅 변환기 (알림 전용, Python macagency/hooks/copilot/v1_0.py).
+/// GitHub Copilot CLI 1.0.x 훅 변환기 (알림 전용).
 /// 결정 응답 형식이 문서화돼 있지 않아 알림만 띄우고 기다리지 않는다.
 public struct CopilotV1_0: HookModule {
     public let agent = "copilot"
@@ -180,7 +180,7 @@ public struct CopilotV1_0: HookModule {
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? { nil }
 }
 
-/// Antigravity CLI(agy) 1.5.x 훅 변환기 (Python macagency/hooks/antigravity/v1_5.py).
+/// Antigravity CLI(agy) 1.5.x 훅 변환기.
 /// PreToolUse는 권한이 필요 없는 호출에도 매번 실행돼 등록하지 않는다(events에 없음). 변환만 지원한다.
 public struct AntigravityV1_5: HookModule {
     public let agent = "antigravity"

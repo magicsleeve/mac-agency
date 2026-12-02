@@ -1,6 +1,6 @@
 import Foundation
 
-/// 표시 문구 (Python macagency/i18n.py). 1단계는 훅·엔진이 쓰는 문구만 옮겼다.
+/// 표시 문구. 1단계는 훅·엔진이 쓰는 문구만 옮겼다.
 public enum I18n {
     static let languages = ["ko", "en"]
     static let fallback = "en"
@@ -35,25 +35,25 @@ public enum I18n {
         "gh_quota_gh_missing": ["ko": "gh(GitHub CLI)가 없어 한도를 가져올 수 없어요", "en": "Install gh (GitHub CLI) to show limits"],
         "gh_quota_login_needed": ["ko": "gh에 github.com 로그인이 필요해요 (gh auth login)", "en": "Log in to github.com in gh (gh auth login)"],
         "gh_quota_failed": ["ko": "GitHub에서 한도를 가져오지 못했어요", "en": "Couldn't fetch limits from GitHub"],
-        "statusline_needed": ["ko": "상태표시줄 연결 필요 (install.py statusline install)",
-                              "en": "Status line not connected (install.py statusline install)"],
+        "statusline_needed": ["ko": "상태표시줄 연결 필요 (설치할 때 'Claude Code 사용량 표시' 선택)",
+                              "en": "Status line not connected (choose 'Show Claude Code usage' when installing)"],
         "no_usage_yet": ["ko": "아직 사용량 정보가 없어요", "en": "No usage data yet"],
         "no_codex_sessions": ["ko": "Codex 세션 기록이 없어요", "en": "No Codex session logs"],
         "usage_unavailable": ["ko": "로컬 기록에 사용량이 없어 표시할 수 없어요", "en": "Usage isn't available from local files"],
         "read_failed": ["ko": "읽기 실패: {error}", "en": "Failed to read: {error}"],
         // 상태 점검
-        "notifier_missing": ["ko": "알림 앱이 없습니다 — notifier/build.sh 실행", "en": "Notifier app missing — run notifier/build.sh"],
-        "manifest_unknown": ["ko": "설치 기록 형식을 모릅니다 — install.py install 다시 실행",
-                             "en": "Unknown install record format — rerun install.py install"],
-        "hook_missing": ["ko": "{agent}: 변환기 {hook}가 없습니다 — install.py install 다시 실행",
-                         "en": "{agent}: hook module {hook} is missing — rerun install.py install"],
+        "notifier_missing": ["ko": "알림 앱이 없습니다 — MacAgency를 다시 설치하세요", "en": "Notifier app missing — reinstall MacAgency"],
+        "manifest_unknown": ["ko": "설치 기록 형식을 모릅니다 — MacAgency를 다시 설치하세요",
+                             "en": "Unknown install record format — reinstall MacAgency"],
+        "hook_missing": ["ko": "{agent}: 변환기 {hook}가 없습니다 — MacAgency를 다시 설치하세요",
+                         "en": "{agent}: hook module {hook} is missing — reinstall MacAgency"],
         "protocol_unsupported": ["ko": "{agent}: 변환기가 쓰는 프로토콜 v{version}를 지원하지 않습니다",
                                  "en": "{agent}: protocol v{version} used by the hook module is not supported"],
         "binary_missing": ["ko": "{agent}: 실행 파일이 없어졌습니다", "en": "{agent}: executable is gone"],
-        "agent_update_out_of_range": ["ko": "{agent} {version}로 업데이트됨 — 변환기 {hook} 범위 밖, install.py install 다시 실행",
-                                      "en": "{agent} updated to {version}, outside {hook}'s range — rerun install.py install"],
-        "installed_by_other_version": ["ko": "MacAgency {version} 기준으로 설치됨 — install.py install 다시 실행",
-                                       "en": "Installed by MacAgency {version} — rerun install.py install"],
+        "agent_update_out_of_range": ["ko": "{agent} {version}로 업데이트됨 — 변환기 {hook} 범위 밖, MacAgency 업데이트 필요",
+                                      "en": "{agent} updated to {version}, outside {hook}'s range — update MacAgency"],
+        "installed_by_other_version": ["ko": "MacAgency {version} 기준으로 설치됨 — MacAgency를 다시 설치하세요",
+                                       "en": "Installed by MacAgency {version} — reinstall MacAgency"],
     ]
 
     /// macOS 선호 언어 중 처음 나오는 ko/en (없으면 en). 테스트는 MACAGENCY_LANG

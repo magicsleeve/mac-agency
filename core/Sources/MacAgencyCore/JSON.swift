@@ -58,7 +58,7 @@ public enum JSON: Equatable {
     public static func int(_ value: Int) -> JSON { .number(String(value)) }
     public static func double(_ value: Double) -> JSON { .number(pythonFloat(value)) }
 
-    // MARK: 비교: 객체는 키 순서와 상관없이, 숫자는 값으로 (Python ==와 같게)
+    // MARK: 비교: 객체는 키 순서와 상관없이, 숫자는 값으로
 
     public static func == (lhs: JSON, rhs: JSON) -> Bool {
         switch (lhs, rhs) {
@@ -85,7 +85,7 @@ public struct JSONObject: ExpressibleByDictionaryLiteral {
     public var isEmpty: Bool { pairs.isEmpty }
     public var keys: [String] { pairs.map { $0.0 } }
 
-    /// 대입: 있는 키는 그 자리에서 바꾸고 없으면 뒤에 붙인다 (Python dict와 같다). nil이면 지운다
+    /// 대입: 있는 키는 그 자리에서 바꾸고 없으면 뒤에 붙인다. nil이면 지운다
     public subscript(key: String) -> JSON? {
         get { pairs.first { $0.0 == key }?.1 }
         set {

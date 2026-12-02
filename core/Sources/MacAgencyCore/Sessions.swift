@@ -1,6 +1,6 @@
 import Foundation
 
-/// 세션별 마지막 상태 (Python macagency/sessions.py). 고정한 세션의 아이콘에 쓴다.
+/// 세션별 마지막 상태. 고정한 세션의 아이콘에 쓴다.
 /// 파일: <state_home>/sessions/<agent>-<세션 해시>.json
 public enum Sessions {
     static let schema = 1
@@ -143,7 +143,7 @@ public enum Sessions {
     }
 }
 
-/// 메뉴에 고정(핀)한 세션 (Python macagency/pins.py). 1단계는 훅이 쓰는 추가·제거만.
+/// 메뉴에 고정(핀)한 세션. 1단계는 훅이 쓰는 추가·제거만.
 public enum Pins {
     static let schema = 1
 
@@ -196,6 +196,31 @@ public enum Pins {
                    targetBundle: found["target_bundle"]?.string, ctx)
     }
 
+    /// 이 프로세스를 실행한 에이전트의 지금 세션 (MCP 서버에서 부른다)
+    static func currentSession(_ agent: String, _ ctx: Context) throws -> String {
+        guard let process = Processes.agentPID(ctx) else {
+            throw CommandError("Couldn't find the \(agent) process that started this command.")
+        }
+        guard let session = Sessions.findByProcess(agent, process, ctx) else {
+            throw CommandError("Mac Agency hasn't seen this \(agent) session yet. Its hooks record a session when you send a "
+                               + "message; if Mac Agency was installed after this session started, restart the session.")
+        }
+        return session
+    }
+
+    /// 에이전트가 자기 세션을 고정한다 (MCP pin_session)
+    public static func pinCurrent(_ agent: String, cwd: String, targetBundle: String?, _ ctx: Context) throws -> JSONObject {
+        let session = try currentSession(agent, ctx)
+        var trimmed = cwd
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        let project = cwd.isEmpty ? "" : (trimmed.split(separator: "/").last.map(String.init) ?? "")
+        return add(agent, session, project: project, cwd: cwd, targetBundle: targetBundle, ctx)
+    }
+
+    public static func unpinCurrent(_ agent: String, _ ctx: Context) throws -> Bool {
+        remove(agent, try currentSession(agent, ctx), ctx)
+    }
+
     /// menu-state용: 고정한 세션과 지금 상태. 승인 대기가 있으면 그것을, 없으면 답장 대기를 가리킨다
     public static func forAgent(_ agent: String, _ entries: [JSONObject], _ ctx: Context) -> [JSONObject] {
         var result: [JSONObject] = []
@@ -232,7 +257,7 @@ public enum Pins {
     }
 }
 
-/// 새 세션(+) (Python macagency/launch.py). 1단계는 훅이 쓰는 link와 최근 폴더만.
+/// 새 세션(+). 1단계는 훅이 쓰는 link와 최근 폴더만.
 public enum Launch {
     static let schema = 1
     static let recentLimit = 10
@@ -346,7 +371,7 @@ public enum Launch {
     }
 }
 
-/// 결과를 JSON lines로 남긴다 (Python macagency/logs.py). 메뉴 막대가 최근 결과와 오류를 읽는다.
+/// 결과를 JSON lines로 남긴다. 메뉴 막대가 최근 결과와 오류를 읽는다.
 public enum Logs {
     /// 최근 기록 (끝 maxBytes에서 limit줄)
     public static func tail(limit: Int = 50, maxBytes: Int = 32 * 1024, _ ctx: Context) -> [JSONObject] {

@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import MacAgencyCore
 
-/// Python 구현(tests/parity/make_golden.py)이 만든 기대값과 같은 결과를 내는지 본다.
+/// 변환기·문구 요약의 기대값 (Golden/). Python 구현 시절에 그 결과로 만들어 고정해 둔 것이다.
+/// 형식을 일부러 바꾸면 이 파일을 함께 고친다 (Python과 같은 결과를 냈던 기준).
 let golden = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Golden")
 
 func goldenFile(_ name: String) throws -> JSON {

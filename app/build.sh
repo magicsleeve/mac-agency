@@ -1,17 +1,17 @@
 #!/bin/bash
 # 메뉴 막대 앱(core/Sources/MacAgencyApp, Swift 패키지의 MacAgency 제품)을 MacAgency.app으로 묶고 ad-hoc 서명한다.
-# 저장소에서 쓰는 앱은 이 저장소의 bin/macagency를 실행하므로 저장소 경로를 Info.plist(MacAgencyRoot)에 넣는다.
+# 개발용 앱(화면 확인·--snapshot)은 저장소의 알림 앱을 찾도록 저장소 경로를 Info.plist(MacAgencyRoot)에 넣는다.
 #
 # app/package.sh가 쓰는 환경변수:
 #   MACAGENCY_OUT=<폴더>   앱을 만들 폴더 (기본: app/)
-#   MACAGENCY_BUNDLE=1     내려받는 앱용: MacAgencyRoot를 넣지 않고(앱 안의 runtime을 쓴다), 서명·재시작하지 않는다
+#   MACAGENCY_BUNDLE=1     내려받는 앱용: MacAgencyRoot를 넣지 않고, 서명하지 않는다 (package.sh가 다 넣은 뒤 서명)
 #   MACAGENCY_UNIVERSAL=1  Apple Silicon·Intel 둘 다 도는 바이너리
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 OUT="${MACAGENCY_OUT:-$(pwd)}"
 BUNDLE="${MACAGENCY_BUNDLE:-}"
-VERSION="$(cd "$ROOT" && /usr/bin/python3 -c 'import macagency; print(macagency.__version__)')"
+VERSION="$(sed -n 's/.*static let version = "\([^"]*\)".*/\1/p' "$ROOT/core/Sources/MacAgencyCore/Pending.swift")"
 
 APP="$OUT/MacAgency.app"
 rm -rf "$APP"
@@ -62,10 +62,4 @@ if [ -n "$BUNDLE" ]; then
     exit 0
 fi
 codesign --force --sign - "$APP"
-echo "built $APP"
-
-# 로그인 시 자동 실행이 설치돼 있으면 ~/Applications에 다시 복사하고 재시작한다
-# (kickstart가 아니라 다시 등록해야 새 서명으로 뜬다)
-if [ -f "$HOME/Library/LaunchAgents/com.emuggie.macagency.menubar.plist" ] && [ -z "${MACAGENCY_NO_RESTART:-}" ]; then
-    /usr/bin/python3 "$ROOT/install.py" app restart
-fi
+echo "built $APP (개발용: 설치하려면 ./app/package.sh 후 dist/MacAgency.app/Contents/MacOS/macagency-cli setup)"
