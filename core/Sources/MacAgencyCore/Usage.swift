@@ -204,8 +204,28 @@ public enum Usage {
         return turns
     }
 
-    /// 이번 달(UTC) Kiro 크레딧 합계. 한도·초기화일은 Kiro 서버에만 있어(로그인 토큰 필요) %는 표시하지 않는다
+    /// 설정(usage.kiro_cli)을 켰으면 kiro-cli /usage로 가져온 한도, 아니면(또는 가져오지 못하면) 이번 달 크레딧 합계
     static func kiro(now: Double? = nil, _ ctx: Context) -> [JSON] {
+        let now = now ?? Files.now
+        guard UserSettings.load(ctx)["usage.kiro_cli"]?.truthy == true else { return kiroLocal(now: now, ctx) }
+        let record = KiroQuota.cached(now: now, ctx)
+        if let data = record?["data"]?.object, let used = data["used"]?.double, let total = data["total"]?.double, total > 0 {
+            let percent = data["percent"]?.double ?? (used / total * 1000).rounded() / 10
+            let reset = data["reset"]?.string.flatMap { parseDate($0) }
+            return [row(I18n.t("credits", ctx), percent: percent,
+                        value: I18n.t("credits_of", ctx, ["used": pyG(used), "total": pyG(total)]),
+                        resetsAt: reset.map { .double($0) } ?? .null, asOf: record?["fetched_at"] ?? .null,
+                        note: data["plan"]?.string ?? "")]
+        }
+        let error = record?["error"]?.string ?? ""
+        let note = I18n.t(error.isEmpty ? "kiro_quota_loading" : "kiro_quota_" + error.replacingOccurrences(of: "-", with: "_"), ctx)
+        var local = kiroLocal(now: now, ctx)
+        if case .object(var first) = local[0] { first["note"] = .string(note); local[0] = .object(first) }
+        return local
+    }
+
+    /// 이번 달(UTC) Kiro 크레딧 합계. 한도·초기화일은 Kiro 서버에만 있어 %는 표시하지 않는다
+    static func kiroLocal(now: Double? = nil, _ ctx: Context) -> [JSON] {
         let now = now ?? Files.now
         let start = utcMonth(now, offset: 0)
         let root = ctx.home + "/.kiro/sessions"
@@ -295,6 +315,103 @@ public enum GithubQuota {
     static func startRefresh(now: Double, _ ctx: Context) {
         let lock = lockPath(ctx)
         if let mtime = modificationTime(lock), now - mtime < 60 { return }  // 이미 가져오는 중
+        try? FileManager.default.createDirectory(atPath: ctx.stateHome + "/usage", withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: lock, contents: Data(String(getpid()).utf8))
+        Background.run { refresh(ctx) }
+    }
+
+    /// 캐시된 결과. 오래됐으면 뒤에서 새로 가져오게 하고, 그동안은 지난 결과를 돌려준다
+    static func cached(now: Double, _ ctx: Context) -> JSONObject? {
+        let record = Files.readJSON(cachePath(ctx))?.object
+        if let record {
+            let age = now - (record["fetched_at"].flatMap { $0.truthy ? $0.double : nil } ?? 0)
+            if age >= ((record["error"]?.truthy ?? false) ? retrySeconds : refreshSeconds) { startRefresh(now: now, ctx) }
+        } else {
+            startRefresh(now: now, ctx)
+        }
+        return record
+    }
+}
+
+/// Kiro 한도: kiro-cli로 /usage를 실행해 가져온다(설정 usage.kiro_cli). 인증·네트워크는 kiro-cli가 한다(토큰·키체인 접근 없음).
+/// V2 엔진으로 돌아 MacAgency 훅은 실행되지 않는다(3.9.0 확인). 실행마다 빈 세션 기록이 생겨 그 파일만 지운다.
+/// 메뉴가 그릴 때 캐시가 10분 넘었으면 뒤에서 새로 가져온다(GithubQuota와 같은 방식)
+public enum KiroQuota {
+    static let refreshSeconds = 600.0
+    static let retrySeconds = 120.0
+
+    static func cachePath(_ ctx: Context) -> String { ctx.stateHome + "/usage/kiro-cli.json" }
+    static func lockPath(_ ctx: Context) -> String { ctx.stateHome + "/usage/kiro-cli.lock" }
+
+    static func group(_ text: String, _ pattern: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (1..<match.numberOfRanges).map { index in
+            Range(match.range(at: index), in: text).map { String(text[$0]) } ?? ""
+        }
+    }
+
+    /// "Estimated Usage | resets on 2027-01-01 | KIRO FREE\nCredits (1.67 of 50 covered in plan), 3.3%\n…"
+    static func parse(_ text: String) -> JSONObject? {
+        guard let credits = group(text, #"Credits \(([\d.,]+) of ([\d.,]+) covered in plan\)(?:,\s*([\d.]+)%)?"#),
+              let used = Double(credits[0].replacingOccurrences(of: ",", with: "")),
+              let total = Double(credits[1].replacingOccurrences(of: ",", with: "")) else { return nil }
+        var data: JSONObject = ["used": .double(used), "total": .double(total)]
+        if let percent = Double(credits[2]) { data["percent"] = .double(percent) }
+        let first = text.pyLines.first ?? ""
+        if let reset = group(first, #"resets on (\d{4}-\d{2}-\d{2})"#) { data["reset"] = .string(reset[0]) }
+        let parts = first.components(separatedBy: "|").map { $0.pyStrip }
+        if parts.count >= 3, let plan = parts.last, !plan.isEmpty { data["plan"] = .string(plan) }
+        return data
+    }
+
+    /// stream-json 출력의 runFinished: (최종 문구, 세션 id)
+    static func finished(_ output: String) -> (text: String, session: String)? {
+        for line in output.pyLines.reversed() {
+            guard let record = (try? JSON.parse(line))?.object, record["type"]?.string == "runFinished",
+                  let data = record["data"]?.object else { continue }
+            return (data["finalText"]?.string ?? "", data["sessionId"]?.string ?? "")
+        }
+        return nil
+    }
+
+    /// /usage 실행이 남긴 빈 세션 기록(~/.kiro/sessions/cli/<id>.json·.jsonl)을 지운다. 대화 기록(.jsonl)이 빈 것만
+    static func cleanup(_ session: String, _ ctx: Context) {
+        guard !session.isEmpty, session.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") }) else { return }
+        let base = ctx.home + "/.kiro/sessions/cli/" + session
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: base + ".jsonl"))?[.size] as? Int, size == 0 else { return }
+        Files.remove(base + ".jsonl")
+        Files.remove(base + ".json")
+    }
+
+    static func fetch(_ ctx: Context) -> JSONObject {
+        guard let kiro = Versions.findBinary("kiro", ctx) else { return ["error": "kiro-missing"] }
+        var status: Int32 = 0
+        let output = Processes.output(kiro, ["chat", "--no-interactive", "--output-format", "stream-json", "/usage"],
+                                      timeout: 60, includeErrors: true, status: &status)
+        let result = finished(output)
+        if let session = result?.session { cleanup(session, ctx) }
+        guard status == 0, let text = result?.text, !text.isEmpty else {
+            let lower = output.lowercased()
+            let login = lower.contains("login") || lower.contains("log in") || lower.contains("not authenticated")
+            return ["error": .string(login ? "login-needed" : "failed"), "detail": .string(output.pyStrip.scalarPrefix(200))]
+        }
+        guard let data = parse(text) else { return ["error": "failed", "detail": .string(text.scalarPrefix(200))] }
+        return ["data": .object(data)]
+    }
+
+    @discardableResult
+    public static func refresh(_ ctx: Context) -> JSONObject {
+        var record = fetch(ctx)
+        record["fetched_at"] = .double(Files.now)
+        try? Files.atomicWrite(cachePath(ctx), JSON.object(record).dumps() + "\n")
+        Files.remove(lockPath(ctx))
+        return record
+    }
+
+    static func startRefresh(now: Double, _ ctx: Context) {
+        let lock = lockPath(ctx)
+        if let mtime = modificationTime(lock), now - mtime < 90 { return }  // 이미 가져오는 중
         try? FileManager.default.createDirectory(atPath: ctx.stateHome + "/usage", withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: lock, contents: Data(String(getpid()).utf8))
         Background.run { refresh(ctx) }

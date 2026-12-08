@@ -82,12 +82,53 @@ import Testing
                              ["timestamp": "2026-12-02T00:00:00Z", "payload": ["type": "session_metadata", "key": "creditSplit",
                                                                                 "value": ["main": 9]]]])
         try write("sess_b", [summary("2026-12-07T10:00:00Z", 1.5)])
-        let rows = Usage.kiro(now: now, box.ctx)
+        let rows = Usage.kiroLocal(now: now, box.ctx)
         #expect(rows.count == 1)
         #expect(rows[0]["value"]?.string == "이번 달 1.75 크레딧")
         #expect(rows[0]["percent"] == .null)
         #expect(rows[0]["as_of"]?.double == Usage.parseDate("2026-12-07T10:00:00+00:00"))
-        #expect(Usage.forAgent("kiro", box.ctx).first?["label"]?.string == "크레딧")
+        // 설정을 끄면 로컬 합계만
+        try UserSettings.set("usage.kiro_cli", "false", box.ctx)
+        #expect(Usage.kiro(now: now, box.ctx).first?["value"]?.string == "이번 달 1.75 크레딧")
+    }
+
+    /// kiro-cli chat --no-interactive --output-format stream-json "/usage" 실측 출력 (3.9.0)
+    @Test func quotaFromKiroCLI() throws {
+        let output = [
+            #"{"type":"runStarted","data":{"payloadSchema":"acp","acpProtocolVersion":1,"engine":"v2"}}"#,
+            #"{"type":"sessionUpdate","data":{"sessionId":"296d37ee-b6ec","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}}}"#,
+            #"{"type":"runFinished","data":{"sessionId":"296d37ee-b6ec","status":"success","stopReason":"end_turn","finalText":"Estimated Usage | resets on 2027-01-01 | KIRO FREE\nCredits (1.67 of 50 covered in plan), 3.3%\nManage your plan at https://app.kiro.dev/account/usage\n","finalTextTruncated":false}}"#,
+        ].joined(separator: "\n")
+        let finished = try #require(KiroQuota.finished(output))
+        #expect(finished.session == "296d37ee-b6ec")
+        let data = try #require(KiroQuota.parse(finished.text))
+        #expect(data["used"]?.double == 1.67 && data["total"]?.double == 50 && data["percent"]?.double == 3.3)
+        #expect(data["reset"] == "2027-01-01" && data["plan"] == "KIRO FREE")
+        #expect(KiroQuota.parse("Credits (1,234.5 of 2,000 covered in plan)")?["used"]?.double == 1234.5)
+        #expect(KiroQuota.parse("no usage here") == nil)
+
+        // 캐시가 있으면 한도 줄(%·초기화일·요금제)로 보여 준다
+        let box = Sandbox()
+        let now = Files.now
+        box.write("home/usage/kiro-cli.json", ["data": .object(data), "fetched_at": .double(now)])
+        let row = try #require(Usage.kiro(now: now, box.ctx).first)
+        #expect(row["percent"]?.double == 3.3 && row["value"] == "1.67 / 50 크레딧" && row["note"] == "KIRO FREE")
+        #expect(row["resets_at"]?.double == Usage.parseDate("2027-01-01"))
+        // 가져오지 못했으면 로컬 합계에 이유를 붙인다
+        box.write("home/usage/kiro-cli.json", ["error": "login-needed", "fetched_at": .double(now)])
+        #expect(Usage.kiro(now: now, box.ctx).first?["note"] == "kiro-cli login이 필요해요")
+
+        // 실행이 남긴 빈 세션 기록만 지운다
+        let cli = box.base + "/user/.kiro/sessions/cli/"
+        try FileManager.default.createDirectory(atPath: cli, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: cli + "empty-1.jsonl", contents: Data())
+        FileManager.default.createFile(atPath: cli + "empty-1.json", contents: Data("{}".utf8))
+        FileManager.default.createFile(atPath: cli + "real-2.jsonl", contents: Data("{}\n".utf8))
+        FileManager.default.createFile(atPath: cli + "real-2.json", contents: Data("{}".utf8))
+        KiroQuota.cleanup("empty-1", box.ctx)
+        KiroQuota.cleanup("real-2", box.ctx)
+        KiroQuota.cleanup("../x", box.ctx)
+        #expect(!Files.exists(cli + "empty-1.json") && Files.exists(cli + "real-2.json"))
     }
 
     @Test func statusEvents() {

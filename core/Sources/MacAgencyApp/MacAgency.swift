@@ -1371,6 +1371,10 @@ struct SettingsView: View {
                        L("gh(GitHub CLI)에 로그인된 github.com 계정으로 10분마다 GitHub에 요청해요(네트워크). 끄면 이번 달 사용 횟수만 보여요.",
                          "Asks GitHub every 10 minutes with the github.com account logged in to gh (GitHub CLI). Turn off to stay offline and show only this month's count."))
 
+                toggle(L("Kiro 한도를 kiro-cli로 가져오기", "Fetch Kiro limits with kiro-cli"), "usage.kiro_cli",
+                       L("메뉴를 열 때 10분마다 kiro-cli로 /usage를 실행해요(kiro-cli가 로그인된 계정으로 네트워크 요청). 끄면 세션 기록의 이번 달 크레딧 합계만 보여요.",
+                         "Runs /usage with kiro-cli every 10 minutes while the menu is open (network, using kiro-cli's login). Turn off to show only this month's total from session logs."))
+
                 header(L("새 세션 (+)", "New session (+)"))
                 TextSettingRow(title: L("터미널 명령", "Terminal command"), key: "launch.terminal")
                 Text(L("{script}: 폴더로 이동해 에이전트를 실행하는 스크립트. {folder} {agent} {command}도 쓸 수 있어요. 기본값은 macOS 터미널.",
