@@ -225,6 +225,21 @@ public enum Usage {
         return [row(I18n.t("usage", ctx), note: I18n.t(error.isEmpty ? "agy_quota_loading" : "agy_quota_" + error.replacingOccurrences(of: "-", with: "_"), ctx))]
     }
 
+    /// 설정(usage.grok_cli)을 켰으면 grok usage --json으로 가져온 요금제 한도. 로컬 기록은 없어 끄면 표시하지 않는다
+    static func grok(now: Double? = nil, _ ctx: Context) -> [JSON] {
+        let now = now ?? Files.now
+        guard UserSettings.load(ctx)["usage.grok_cli"]?.truthy == true else {
+            return [row(I18n.t("usage", ctx), note: I18n.t("usage_unavailable", ctx))]
+        }
+        let record = GrokQuota.cached(now: now, ctx)
+        if let data = record?["data"]?.object, let used = data["used_percent"]?.double {
+            return [row(I18n.t("usage", ctx), percent: used, resetsAt: epoch(data["resets_at"]), asOf: record?["fetched_at"] ?? .null,
+                        note: data["plan"]?.string ?? "")]
+        }
+        let error = record?["error"]?.string ?? ""
+        return [row(I18n.t("usage", ctx), note: I18n.t(error.isEmpty ? "grok_quota_loading" : "grok_quota_" + error.replacingOccurrences(of: "-", with: "_"), ctx))]
+    }
+
     /// 설정(usage.kiro_cli)을 켰으면 kiro-cli /usage로 가져온 한도, 아니면(또는 가져오지 못하면) 이번 달 크레딧 합계
     static func kiro(now: Double? = nil, _ ctx: Context) -> [JSON] {
         let now = now ?? Files.now
@@ -274,6 +289,7 @@ public enum Usage {
         case "copilot": return copilot(ctx)
         case "kiro": return kiro(ctx)
         case "antigravity": return antigravity(ctx)
+        case "grok": return grok(ctx)
         default: return [row(I18n.t("usage", ctx), note: I18n.t("usage_unavailable", ctx))]
         }
     }
@@ -494,4 +510,32 @@ public enum AntigravityQuota {
     @discardableResult
     public static func refresh(_ ctx: Context) -> JSONObject { CommandQuota.refresh("antigravity-cli", fetch, ctx) }
     static func cached(now: Double, _ ctx: Context) -> JSONObject? { CommandQuota.cached("antigravity-cli", fetch, now: now, ctx) }
+}
+
+/// Grok 한도: grok usage --json (2.0.7 확인, 약 5초). 인증·네트워크는 grok이 한다(토큰·키체인 접근 없음).
+/// {"status": "ok", "plan": "Free", "usedPercent": 60.0, "resetsAt": "2027-01-02T17:36:50Z", "payAsYouGo": {...}}
+public enum GrokQuota {
+    static func parse(_ data: JSONObject) -> JSONObject? {
+        guard data["status"]?.string == "ok", let used = data["usedPercent"]?.double else { return nil }
+        return ["used_percent": .double(used), "resets_at": data["resetsAt"] ?? .null, "plan": data["plan"] ?? .null]
+    }
+
+    static func fetch(_ ctx: Context) -> JSONObject {
+        guard let grok = Versions.findBinary("grok", ctx) else { return ["error": "grok-missing"] }
+        var status: Int32 = 0
+        let output = Processes.output(grok, ["usage", "--json"], timeout: 60, includeErrors: true, status: &status)
+        let start = output.firstIndex(of: "{")
+        let json = start.map { String(output[$0...]) } ?? ""
+        guard status == 0, let object = (try? JSON.parse(json))?.object else {
+            let lower = output.lowercased()
+            let login = lower.contains("sign in") || lower.contains("login") || lower.contains("not logged")
+            return ["error": .string(login ? "login-needed" : "failed"), "detail": .string(output.pyStrip.scalarPrefix(200))]
+        }
+        guard let data = parse(object) else { return ["error": "failed", "detail": .string(json.scalarPrefix(200))] }
+        return ["data": .object(data)]
+    }
+
+    @discardableResult
+    public static func refresh(_ ctx: Context) -> JSONObject { CommandQuota.refresh("grok-cli", fetch, ctx) }
+    static func cached(now: Double, _ ctx: Context) -> JSONObject? { CommandQuota.cached("grok-cli", fetch, now: now, ctx) }
 }

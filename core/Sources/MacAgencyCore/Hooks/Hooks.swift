@@ -48,8 +48,9 @@ public enum Hooks {
         "copilot": [CopilotV1_0()],
         "antigravity": [AntigravityV1_5()],
         "kiro": [KiroV3()],
+        "grok": [GrokV2()],
     ]
-    public static let agents = ["claude", "codex", "copilot", "antigravity", "kiro"]
+    public static let agents = ["claude", "codex", "copilot", "antigravity", "kiro", "grok"]
 
     /// 'codex/v0_172' 형식의 이름으로 변환기를 찾는다
     public static func load(_ name: String) -> HookModule? {
@@ -100,6 +101,9 @@ public enum HookRunner {
             return nil
         }
         base["agent"] = .string(module.agent)
+        // Grok은 ~/.claude/settings.json의 Claude 훅도 실행한다(호환 기능, 기본 켬). Grok이 부른 다른 에이전트용 훅은
+        // 아무것도 하지 않는다 (Grok 세션이 Claude로 잡히거나 알림이 두 번 뜨지 않게). Grok은 GROK_HOOK_EVENT를 넣는다
+        if module.agent != "grok" && ctx.environment["GROK_HOOK_EVENT"] != nil { return nil }
         let payload: JSONObject
         do {
             guard let object = try JSON.parse(input).object else { throw JSONParseError(description: "최상위 값이 객체가 아님") }

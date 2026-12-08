@@ -20,7 +20,7 @@ public enum UserSettings {
     static let hotkeyKey = "app.hotkey"
     public static let defaultAgentOrder = MenuState.agents.map { $0.0 }
     static let textKeys: Set<String> = ["launch.terminal", "launch.claude.command", "launch.codex.command",
-                                        "launch.copilot.command", "launch.kiro.command"]
+                                        "launch.copilot.command", "launch.kiro.command", "launch.grok.command"]
 
     public static let defaults: JSONObject = {
         var values: JSONObject = [
@@ -40,6 +40,7 @@ public enum UserSettings {
             "usage.copilot_github": true,
             "usage.kiro_cli": true,
             "usage.antigravity_cli": true,
+            "usage.grok_cli": true,
         ]
         for agent in Hooks.agents { values["agents.\(agent).enabled"] = true }
         values["launch.terminal"] = "open -a Terminal {script}"
@@ -47,6 +48,7 @@ public enum UserSettings {
         values["launch.codex.command"] = "codex"
         values["launch.copilot.command"] = "copilot"
         values["launch.kiro.command"] = "kiro-cli"
+        values["launch.grok.command"] = "grok"
         values[orderKey] = .string(defaultAgentOrder.joined(separator: ","))
         values[hotkeyKey] = ""
         return values

@@ -18,7 +18,7 @@ import MacAgencyCore
 //   macagency menu-state | settings [get | set <키> <값> | reset] | launch <agent> <폴더>
 //   macagency pin add <id> | pin remove <agent> <session> | pin expired <agent> <session>
 //   macagency expired clear <agent> <session> | warnings clear <key> <value>
-//   macagency versions check <agent> | usage refresh-copilot|refresh-kiro|refresh-antigravity
+//   macagency versions check <agent> | usage refresh-copilot|refresh-kiro|refresh-antigravity|refresh-grok
 //   macagency respond <id> <allow|always|deny|click|dismiss|reply> [--text 내용]
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -138,6 +138,11 @@ case ("usage", 2) where args[1] == "refresh-copilot":
     exit(record["data"]?.truthy == true ? 0 : 1)
 case ("usage", 2) where args[1] == "refresh-kiro":
     var record = KiroQuota.refresh(ctx)
+    record["detail"] = nil
+    emit(.object(record))
+    exit(record["data"]?.truthy == true ? 0 : 1)
+case ("usage", 2) where args[1] == "refresh-grok":
+    var record = GrokQuota.refresh(ctx)
     record["detail"] = nil
     emit(.object(record))
     exit(record["data"]?.truthy == true ? 0 : 1)

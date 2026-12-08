@@ -210,11 +210,11 @@ enum BundleSetup {
         alert.messageText = updating ? L("MacAgency 업데이트", "Update MacAgency") : L("MacAgency 설치", "Install MacAgency")
         alert.informativeText = L("""
             • 앱을 ~/Applications에 복사해요.
-            • 설치된 에이전트(Claude Code, Codex, Copilot, Antigravity, Kiro)에 훅을 등록해요. 바뀌는 설정 파일은 백업해요.
+            • 설치된 에이전트(Claude Code, Codex, Copilot, Antigravity, Kiro, Grok)에 훅을 등록해요. 바뀌는 설정 파일은 백업해요.
             • 로그인하면 메뉴 막대 앱이 자동으로 켜져요.
             """, """
             • Copies the app to ~/Applications.
-            • Adds hooks to the agents you have (Claude Code, Codex, Copilot, Antigravity, Kiro). Changed config files are backed up.
+            • Adds hooks to the agents you have (Claude Code, Codex, Copilot, Antigravity, Kiro, Grok). Changed config files are backed up.
             • Starts the menu bar app at login.
             """)
         let statusLine = NSButton(checkboxWithTitle: L("Claude Code 사용량 표시 (상태표시줄 연결, 다른 상태표시줄이 있으면 건너뜀)",
@@ -1691,6 +1691,10 @@ struct SettingsView: View {
                        L("메뉴를 열 때 10분마다 agy로 /usage를 실행해요(agy가 로그인된 계정으로 네트워크 요청, 약 10초). 끄면 Antigravity 사용량은 표시하지 않아요.",
                          "Runs /usage with agy every 10 minutes while the menu is open (network, using agy's sign-in, about 10 s). Turn off to hide Antigravity usage."))
 
+                toggle(L("Grok 한도를 grok으로 가져오기", "Fetch Grok limits with grok"), "usage.grok_cli",
+                       L("메뉴를 열 때 10분마다 grok usage를 실행해요(grok이 로그인된 계정으로 네트워크 요청, 약 5초). 끄면 Grok 사용량은 표시하지 않아요.",
+                         "Runs grok usage every 10 minutes while the menu is open (network, using grok's sign-in, about 5 s). Turn off to hide Grok usage."))
+
                 header(L("새 세션 (+)", "New session (+)"))
                 TextSettingRow(title: L("터미널 명령", "Terminal command"), key: "launch.terminal")
                 Text(L("{script}: 폴더로 이동해 에이전트를 실행하는 스크립트. {folder} {agent} {command}도 쓸 수 있어요. 기본값은 macOS 터미널.",
@@ -1700,6 +1704,7 @@ struct SettingsView: View {
                 TextSettingRow(title: "Codex", key: "launch.codex.command")
                 TextSettingRow(title: "Copilot", key: "launch.copilot.command")
                 TextSettingRow(title: "Kiro", key: "launch.kiro.command")
+                TextSettingRow(title: "Grok", key: "launch.grok.command")
 
                 header(L("에이전트", "Agents"))
                 ForEach(menuAgents, id: \.0) { id, label in
@@ -1747,7 +1752,7 @@ struct SettingsView: View {
 
     /// 설정의 순서(agents.order) 그대로. 빠진 에이전트는 코어가 정한 기본 순서로 뒤에 붙는다
     private var menuAgents: [(String, String)] {
-        let labels = ["claude": "Claude", "codex": "Codex", "copilot": "Copilot", "antigravity": "Antigravity", "kiro": "Kiro"]
+        let labels = ["claude": "Claude", "codex": "Codex", "copilot": "Copilot", "antigravity": "Antigravity", "kiro": "Kiro", "grok": "Grok"]
         var values = JSONObject()
         if case .string(let text)? = store.settings["agents.order"] { values["agents.order"] = .string(text) }
         return UserSettings.agentOrder(values)

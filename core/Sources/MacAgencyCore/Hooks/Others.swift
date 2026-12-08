@@ -271,6 +271,80 @@ public struct KiroV3: HookModule {
     }
 }
 
+/// Grok CLI(xAI grok) 2.x 훅 변환기. 훅은 ~/.grok/hooks/macagency.json 파일 하나에 둔다
+/// ({"hooks": {이벤트: [{matcher, hooks: [{type, command, timeout}]}]}}, Claude 설정과 같은 모양, layout "grouped").
+/// 입력 키는 camelCase이고 Claude식 snake_case 별칭(session_id, last_assistant_message, notification_type 등)도 온다(2.0.7 문서).
+/// 승인 요청 이벤트가 없다: PreToolUse는 모든 도구 호출에 오고, allow는 "막지 않음"일 뿐 승인 프롬프트를 넘기지 않는다.
+/// 그래서 승인 프롬프트가 떴을 때 오는 Notification(permission_prompt)으로 알림만 띄운다(기다리지 않음, 터미널에서 답함).
+/// Stop: lastAssistantMessage가 입력에 있고 {"decision":"block","reason":…}로 답장을 이어간다(Claude와 같음).
+/// 세션이 끝날 때도 Stop이 한 번 더 온다(reason: channel_closed·shutdown): end_turn만 처리한다.
+/// 전역 훅도 폴더를 신뢰(/hooks-trust)해야 실행된다(홈 폴더는 신뢰한 것으로 본다).
+public struct GrokV2: HookModule {
+    public let agent = "grok"
+    public let name = "grok/v2"
+    public let minVersion = "2.0"
+    public let maxVersion: String? = "3.0"
+    public let verified = "2.0.7"
+    public let configPath = "~/.grok/hooks/macagency.json"
+    public let layout = "grouped"
+    public let events = [("Stop", EventSpec(1800)), ("Notification", EventSpec(10, matcher: "permission_prompt"))]
+    public let statusEvents = [("SessionStart", EventSpec(10)), ("UserPromptSubmit", EventSpec(10)),
+                               ("PostToolUse", EventSpec(10)), ("SessionEnd", EventSpec(10))]
+    let label = "Grok"
+
+    public init() {}
+
+    static func session(_ payload: JSONObject) -> String {
+        let snake = text(payload, "session_id")
+        return snake.isEmpty ? text(payload, "sessionId") : snake
+    }
+
+    static func field(_ payload: JSONObject, _ snake: String, _ camel: String) -> String {
+        let value = text(payload, snake)
+        return value.isEmpty ? text(payload, camel) : value
+    }
+
+    public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
+        // 서브에이전트 안의 이벤트는 메인 세션 상태를 바꾸지 않는다
+        guard payload["subagentType"] == nil, case let session = Self.session(payload), !session.isEmpty else { return nil }
+        if event == "SessionStart" { return (session, "started") }
+        return (session, event == "SessionEnd" ? "ended" : "working")
+    }
+
+    public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
+        guard payload["subagentType"] == nil else { return nil }
+        let cwd = text(payload, "cwd")
+        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(Self.session(payload))), ("focus", "skip")]
+        if event == "Notification" {
+            guard Self.field(payload, "notification_type", "notificationType") == "permission_prompt" else { return nil }
+            var message = text(payload, "message")
+            if message.isEmpty { message = I18n.t("permission_request", ctx) }
+            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), Summary.clip(.string(message)), [
+                ("subtitle", .string(I18n.t("permission_request", ctx) + I18n.t("click_to_open", ctx))),
+                ("wait", false), ("log", ["hook": .string(name)]),
+            ] + common)
+        }
+        if event == "Stop" {
+            let reason = text(payload, "reason")
+            guard reason.isEmpty || reason == "end_turn" else { return nil }  // 세션 종료 때의 Stop
+            var message = Self.field(payload, "last_assistant_message", "lastAssistantMessage")
+            if message.isEmpty { message = I18n.t("finished", ctx) }
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
+                ("detail", .string(Summary.fullText(message))), ("cancel_on_focus", true),
+                ("timeout", .double(timeout(event) - 60)), ("log", ["hook": .string(name)]),
+            ] + common)
+        }
+        return nil
+    }
+
+    public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
+        let reply = (result["text"]?.string ?? "").pyStrip
+        if event == "Stop" && result["outcome"]?.string == "reply" && !reply.isEmpty { return ["decision": "block", "reason": .string(reply)] }
+        return nil
+    }
+}
+
 /// Antigravity CLI(agy) 1.5.x 훅 변환기.
 /// PreToolUse는 권한이 필요 없는 호출에도 매번 실행돼 등록하지 않는다(events에 없음). 변환만 지원한다.
 public struct AntigravityV1_5: HookModule {

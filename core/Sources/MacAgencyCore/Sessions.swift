@@ -263,10 +263,10 @@ public enum Pins {
 public enum Launch {
     static let schema = 1
     static let recentLimit = 10
-    public static let agents = ["claude", "codex", "copilot", "kiro"]  // 세션 시작 훅이 있는 에이전트만 (Antigravity는 없음)
+    public static let agents = ["claude", "codex", "copilot", "kiro", "grok"]  // 세션 시작 훅이 있는 에이전트만 (Antigravity는 없음)
     /// 고정 첫 지시를 함께 넘기는 에이전트. 짧게 답하면 작업 완료 훅이 기다리는 동안 메뉴에서 첫 지시를 입력할 수 있다.
     /// Copilot·Kiro는 훅으로 답장을 넘길 수 없어 넘기지 않는다 (터미널에서 입력)
-    static let greetingAgents: Set<String> = ["claude", "codex"]
+    static let greetingAgents: Set<String> = ["claude", "codex", "grok"]
     static let startingSeconds = 120.0  // 이 시간 안에 시작 훅이 오지 않으면 "시작 중" 표시를 거둔다
     static let keepSeconds = 7.0 * 86400
 

@@ -11,7 +11,7 @@ public struct Installer {
     static let marker = "macagency-hook"  // 이 문자열이 든 명령은 macAgency 훅으로 보고 교체·제거한다
     static let claudebar = "claudebar/permission_hook.py"
     static let mcpName = "macagency"
-    public static let mcpAgents = ["claude", "codex", "copilot", "kiro"]  // 상태 훅이 있어 세션을 찾을 수 있는 에이전트
+    public static let mcpAgents = ["claude", "codex", "copilot", "kiro", "grok"]  // 상태 훅이 있어 세션을 찾을 수 있는 에이전트
     static let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
     public var ctx: Context
@@ -196,6 +196,7 @@ public struct Installer {
             default: return [binary, "mcp", "list"]
             }
         }
+        if agent == "grok" && action == "get" { return [binary, "mcp", "list"] }  // grok mcp엔 get이 없다 (기본 범위 user: ~/.grok/config.toml)
         let scope = agent == "claude" ? ["--scope", "user"] : []
         switch action {
         case "add": return [binary, "mcp", "add"] + scope + [Installer.mcpName, "--", cliPath, "mcp", "--agent", agent]
@@ -300,7 +301,9 @@ public struct Installer {
             for key in ["hooks", "macagency-notifications"] { Installer.removeCommands(&updated, key, Installer.marker) }
             if JSON.object(updated) == ["version": 1] && (path as NSString).lastPathComponent == "macagency.json" { updated = [:] }
             // Kiro: 우리 파일에 남은 훅이 없으면 파일을 지운다 (빈 파일은 Kiro가 형식 오류로 본다)
-            if updated["hooks"]?.array?.isEmpty == true && (path as NSString).lastPathComponent == "macagency.json" {
+            // Grok: 우리 훅을 지워 아무것도 남지 않았으면 파일을 지운다 (빈 파일·{}도 Grok은 받지만 남길 이유가 없다)
+            let emptyHooks = updated["hooks"]?.array?.isEmpty == true || (updated.keys.isEmpty && !data.keys.isEmpty)
+            if emptyHooks && (path as NSString).lastPathComponent == "macagency.json" {
                 if dryRun || !Files.exists(path) {
                     results.append(["path": .string(path), "status": .string(Files.exists(path) ? "would-remove" : "absent")])
                 } else {
@@ -515,7 +518,7 @@ public struct Installer {
         }
         if !found {
             ok = false
-            step("✗", "에이전트", "지원하는 에이전트를 찾지 못했습니다 (Claude Code, Codex CLI, Copilot CLI, Antigravity CLI, Kiro CLI)")
+            step("✗", "에이전트", "지원하는 에이전트를 찾지 못했습니다 (Claude Code, Codex CLI, Copilot CLI, Antigravity CLI, Kiro CLI, Grok CLI)")
         }
         do {
             let status = try appOperation(operation, dryRun: false, source: installedApp)["status"]?.string ?? ""

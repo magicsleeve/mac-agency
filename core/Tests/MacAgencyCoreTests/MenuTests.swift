@@ -63,8 +63,8 @@ import Testing
         try UserSettings.set("agents.order", "kiro, codex", box.ctx)
         let values = UserSettings.load(box.ctx)
         #expect(values["agents.order"] == "kiro,codex")
-        #expect(UserSettings.agentOrder(values) == ["kiro", "codex", "claude", "copilot", "antigravity"])  // 빠진 건 뒤에
-        #expect(throws: CommandError.self) { try UserSettings.set("agents.order", "codex,grok", box.ctx) }
+        #expect(UserSettings.agentOrder(values) == ["kiro", "codex", "claude", "copilot", "antigravity", "grok"])  // 빠진 건 뒤에
+        #expect(throws: CommandError.self) { try UserSettings.set("agents.order", "codex,nope", box.ctx) }
         #expect(throws: CommandError.self) { try UserSettings.set("agents.order", "codex,codex", box.ctx) }
         // 메뉴도 같은 순서
         box.write("pending/a.json", entry("a", session: "s1", created: 1))
