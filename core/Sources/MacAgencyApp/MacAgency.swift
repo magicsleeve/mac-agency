@@ -6,6 +6,7 @@
 import AppKit
 import MacAgencyCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - menu-state schema 1
 
@@ -1235,6 +1236,7 @@ struct NumberSettingRow: View {
 
 struct SettingsView: View {
     @EnvironmentObject var store: Store
+    @State private var draggingAgent: String?
 
     private func flag(_ key: String) -> Binding<Bool> {
         Binding(get: { if case .bool(let value)? = store.settings[key] { return value } else { return true } },
@@ -1391,10 +1393,20 @@ struct SettingsView: View {
 
                 header(L("에이전트", "Agents"))
                 ForEach(menuAgents, id: \.0) { id, label in
-                    switchRow(label, "agents.\(id).enabled")
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.tertiary)
+                        switchRow(label, "agents.\(id).enabled")
+                    }
+                    .contentShape(Rectangle())
+                    .onDrag {
+                        draggingAgent = id
+                        return NSItemProvider(object: id as NSString)
+                    }
+                    .onDrop(of: [.plainText], delegate: AgentDropDelegate(target: id, dragging: $draggingAgent,
+                                                                           order: menuAgents.map(\.0), save: saveAgentOrder))
                 }
-                Text(L("끈 에이전트는 MacAgency가 관여하지 않고 에이전트 자체 프롬프트가 떠요.",
-                       "MacAgency stays out of disabled agents; their own prompts appear instead."))
+                Text(L("끈 에이전트는 MacAgency가 관여하지 않고 에이전트 자체 프롬프트가 떠요. ≡를 끌어 메뉴 순서를 바꿀 수 있어요.",
+                       "MacAgency stays out of disabled agents; their own prompts appear instead. Drag ≡ to reorder the menu."))
                     .font(.caption2).foregroundStyle(.secondary)
 
                 HStack {
@@ -1423,11 +1435,42 @@ struct SettingsView: View {
         }
     }
 
+    /// 설정의 순서(agents.order) 그대로. 빠진 에이전트는 코어가 정한 기본 순서로 뒤에 붙는다
     private var menuAgents: [(String, String)] {
         let labels = ["claude": "Claude", "codex": "Codex", "copilot": "Copilot", "antigravity": "Antigravity", "kiro": "Kiro"]
-        return ["claude", "codex", "copilot", "antigravity", "kiro"]
+        var values = JSONObject()
+        if case .string(let text)? = store.settings["agents.order"] { values["agents.order"] = .string(text) }
+        return UserSettings.agentOrder(values)
             .filter { store.settings["agents.\($0).enabled"] != nil }
             .map { ($0, labels[$0] ?? $0) }
+    }
+
+    private func saveAgentOrder(_ order: [String]) {
+        store.setSetting("agents.order", .string(order.joined(separator: ",")))
+    }
+}
+
+/// 설정의 에이전트 줄 끌어 놓기: 다른 줄 위로 들어가면 바로 그 자리로 옮겨 저장한다
+/// (놓지 않고 취소해도 마지막으로 지나간 자리가 남는다. 순서만 바꾸므로 되돌리기 쉽다)
+struct AgentDropDelegate: DropDelegate {
+    let target: String
+    @Binding var dragging: String?
+    let order: [String]
+    let save: ([String]) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let moving = dragging, moving != target,
+              let from = order.firstIndex(of: moving), let to = order.firstIndex(of: target) else { return }
+        var list = order
+        list.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        save(list)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
     }
 }
 

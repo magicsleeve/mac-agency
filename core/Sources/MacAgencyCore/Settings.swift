@@ -13,6 +13,9 @@ public enum UserSettings {
         "app.max_height": [480, 620, 800, 1000],
     ]
     static let numberRanges: [String: (Double, Double)] = ["focus.return_delay_seconds": (0, 30)]
+    /// 메뉴·설정의 에이전트 순서 (쉼표로 구분한 에이전트 id). 빠진 에이전트는 기본 순서대로 뒤에 붙는다
+    static let orderKey = "agents.order"
+    public static let defaultAgentOrder = MenuState.agents.map { $0.0 }
     static let textKeys: Set<String> = ["launch.terminal", "launch.claude.command", "launch.codex.command",
                                         "launch.copilot.command", "launch.kiro.command"]
 
@@ -40,6 +43,7 @@ public enum UserSettings {
         values["launch.codex.command"] = "codex"
         values["launch.copilot.command"] = "copilot"
         values["launch.kiro.command"] = "kiro-cli"
+        values[orderKey] = .string(defaultAgentOrder.joined(separator: ","))
         return values
     }()
 
@@ -47,6 +51,10 @@ public enum UserSettings {
 
     static func valid(_ key: String, _ value: JSON) -> Bool {
         guard defaults[key] != nil else { return false }
+        if key == orderKey {
+            guard let ids = value.string.map(orderIDs) else { return false }
+            return !ids.isEmpty && Set(ids).count == ids.count && ids.allSatisfy(defaultAgentOrder.contains)
+        }
         if let options = choices[key] {
             // Python: type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
             if options[0].isInteger { return value.isInteger && options.contains(value) }
@@ -61,6 +69,17 @@ public enum UserSettings {
             return low <= number && number <= high
         }
         return value.bool != nil
+    }
+
+    static func orderIDs(_ text: String) -> [String] {
+        text.split(separator: ",").map { String($0).pyStrip }.filter { !$0.isEmpty }
+    }
+
+    /// 설정의 에이전트 순서. 저장된 순서 뒤에 빠진 에이전트를 기본 순서대로 붙인다
+    public static func agentOrder(_ values: JSONObject) -> [String] {
+        var ids: [String] = []
+        for id in orderIDs(values[orderKey]?.string ?? "") where defaultAgentOrder.contains(id) && !ids.contains(id) { ids.append(id) }
+        return ids + defaultAgentOrder.filter { !ids.contains($0) }
     }
 
     public static func load(_ ctx: Context) -> JSONObject {
@@ -92,6 +111,8 @@ public enum UserSettings {
         } else if numberRanges[key] != nil {
             guard let number = Double(text.pyStrip) else { throw CommandError("\(key)는 숫자여야 합니다 (예: 2.0)") }
             value = .double((number * 100).rounded() / 100)
+        } else if key == orderKey {
+            value = .string(orderIDs(text).joined(separator: ","))
         } else if choices[key] != nil || textKeys.contains(key) {
             value = .string(text)
         } else if text == "true" || text == "false" {
@@ -100,6 +121,9 @@ public enum UserSettings {
             throw CommandError("\(key)는 true 또는 false여야 합니다")
         }
         guard valid(key, value) else {
+            if key == orderKey {
+                throw CommandError("\(key)는 쉼표로 구분한 에이전트 목록이어야 합니다 (가능: \(defaultAgentOrder.joined(separator: ", ")))")
+            }
             if textKeys.contains(key) { throw CommandError("\(key)는 비어 있지 않은 명령이어야 합니다") }
             if let (low, high) = numberRanges[key] { throw CommandError("\(key)는 \(pythonFloat(low))~\(pythonFloat(high)) 사이여야 합니다") }
             let allowed = (choices[key] ?? []).map { $0.pythonStr }.joined(separator: ", ")
