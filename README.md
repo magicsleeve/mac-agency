@@ -47,6 +47,11 @@ Uninstall from ⚙ Settings → **Uninstall MacAgency…**. Nothing else to inst
 - **Just ask your agent to pin it.** Say "pin this session to the menu bar" and your agent does it
   (Claude Code, Codex and Copilot).
 - **Start a new session with +.** Pick a folder, and a new terminal opens with your agent running.
+- **Hands on the keyboard.** Set a shortcut in Settings to open the menu from anywhere (no extra permission).
+  In the menu: <kbd>⇥</kbd> next agent, <kbd>1</kbd>–<kbd>9</kbd> pick a session (<kbd>⌘1</kbd>–<kbd>⌘9</kbd> while typing a reply),
+  <kbd>↩</kbd> approve, send a reply or jump to the session's window, <kbd>⌫</kbd> deny, <kbd>esc</kbd> close.
+  <kbd>↩</kbd> waits half a second after a card appears, so nothing gets approved unread.
+- **Your order.** Drag agents in Settings to reorder the menu.
 - **Quiet when you're watching.** Looking at the terminal already? Mac Agency stays out of your way.
 - **No keychain.** Usage comes from files your agents already write on your Mac. The one exception is Copilot,
   which doesn't record its limits locally: if `gh` (GitHub CLI) is logged in to github.com, Mac Agency asks GitHub
