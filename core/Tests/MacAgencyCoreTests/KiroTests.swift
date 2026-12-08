@@ -65,6 +65,31 @@ import Testing
         #expect(KiroV3.messagesPath("../x", box.ctx) == nil)
     }
 
+    /// 사용량: 이번 달(UTC) usage_summary 크레딧 합계. 지난달 기록·다른 종류 기록은 빼고 %는 없다
+    @Test func usageSumsCreditsThisMonth() throws {
+        let box = Sandbox()
+        let now = Usage.parseDate("2026-12-08T15:00:00+00:00")!
+        func write(_ session: String, _ records: [JSON]) throws {
+            let path = box.base + "/user/.kiro/sessions/ws1/\(session)/messages.jsonl"
+            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try (records.map { $0.dumps() }.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        }
+        func summary(_ when: String, _ usage: Double) -> JSON {
+            ["timestamp": .string(when), "payload": ["type": "usage_summary",
+                                                     "promptTurnSummaries": [["unit": "credit", "usage": .double(usage)]]]]
+        }
+        try write("sess_a", [summary("2026-11-30T23:00:00Z", 5), summary("2026-12-01T01:00:00Z", 0.25),
+                             ["timestamp": "2026-12-02T00:00:00Z", "payload": ["type": "session_metadata", "key": "creditSplit",
+                                                                                "value": ["main": 9]]]])
+        try write("sess_b", [summary("2026-12-07T10:00:00Z", 1.5)])
+        let rows = Usage.kiro(now: now, box.ctx)
+        #expect(rows.count == 1)
+        #expect(rows[0]["value"]?.string == "이번 달 1.75 크레딧")
+        #expect(rows[0]["percent"] == .null)
+        #expect(rows[0]["as_of"]?.double == Usage.parseDate("2026-12-07T10:00:00+00:00"))
+        #expect(Usage.forAgent("kiro", box.ctx).first?["label"]?.string == "크레딧")
+    }
+
     @Test func statusEvents() {
         #expect(kiro.toStatus("SessionStart", ["session_id": "s", "cwd": "/tmp/demo"])! == ("s", "started"))
         #expect(kiro.toStatus("UserPromptSubmit", ["session_id": "s", "prompt": "hi"])! == ("s", "working"))

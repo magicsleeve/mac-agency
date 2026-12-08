@@ -174,11 +174,64 @@ public enum Usage {
                     note: I18n.t("no_local_limit", ctx))]
     }
 
+    /// Kiro 세션 기록 합계 캐시: 경로 → (수정 시각, 크기, [(시각, 크레딧)]). 메뉴가 열릴 때마다 전체 기록을 다시 읽지 않게
+    private static var kiroCache: [String: (Double, Int, [(Double, Double)])] = [:]
+    private static let kiroLock = NSLock()
+
+    /// 한 세션 기록의 턴별 크레딧: {"payload": {"type": "usage_summary", "promptTurnSummaries": [{"unit": "credit", "usage": …}]}}
+    /// 서브에이전트 세션엔 usage_summary가 없고 그 크레딧은 메인 세션의 합계에 들어 있다(creditSplit.delegated)
+    static func kiroTurns(_ path: String) -> [(Double, Double)] {
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+        let mtime = modificationTime(path) ?? 0
+        kiroLock.lock()
+        let cached = kiroCache[path]
+        kiroLock.unlock()
+        if let cached, cached.0 == mtime, cached.1 == size { return cached.2 }
+        var turns: [(Double, Double)] = []
+        let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        for line in text.split(separator: "\n") where line.contains("\"usage_summary\"") {
+            guard let record = (try? JSON.parse(String(line)))?.object, let payload = record["payload"]?.object,
+                  payload["type"]?.string == "usage_summary" else { continue }
+            let when = epoch(record["timestamp"]).double ?? mtime
+            let credits = (payload["promptTurnSummaries"]?.array ?? [])
+                .filter { ($0["unit"]?.string ?? "credit") == "credit" }
+                .compactMap { $0["usage"]?.double }.reduce(0, +)
+            turns.append((when, credits))
+        }
+        kiroLock.lock()
+        kiroCache[path] = (mtime, size, turns)
+        kiroLock.unlock()
+        return turns
+    }
+
+    /// 이번 달(UTC) Kiro 크레딧 합계. 한도·초기화일은 Kiro 서버에만 있어(로그인 토큰 필요) %는 표시하지 않는다
+    static func kiro(now: Double? = nil, _ ctx: Context) -> [JSON] {
+        let now = now ?? Files.now
+        let start = utcMonth(now, offset: 0)
+        let root = ctx.home + "/.kiro/sessions"
+        var total = 0.0
+        var latest: Double?
+        for workspace in listDirectory(root) where workspace != "cli" {
+            for session in listDirectory(root + "/" + workspace) where session.hasPrefix("sess_") {
+                let path = root + "/\(workspace)/\(session)/messages.jsonl"
+                guard let mtime = modificationTime(path), mtime >= start else { continue }
+                for (when, credits) in kiroTurns(path) where when >= start {
+                    total += credits
+                    latest = max(latest ?? when, when)
+                }
+            }
+        }
+        let value = I18n.t("credits_this_month", ctx, ["count": String(format: "%.2f", total)])
+        return [row(I18n.t("credits", ctx), value: value, asOf: latest.map { .double($0) } ?? .null,
+                    note: I18n.t("kiro_limit_in_app", ctx))]
+    }
+
     public static func forAgent(_ agent: String, _ ctx: Context) -> [JSON] {
         switch agent {
         case "claude": return claude(ctx)
         case "codex": return codex(ctx)
         case "copilot": return copilot(ctx)
+        case "kiro": return kiro(ctx)
         default: return [row(I18n.t("usage", ctx), note: I18n.t("usage_unavailable", ctx))]
         }
     }
