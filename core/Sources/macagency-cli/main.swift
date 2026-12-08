@@ -41,13 +41,31 @@ func fail(_ command: String, _ error: Error, code: Int32 = 1) -> Never {
     exit(code)
 }
 
-func usage() -> Never {
-    FileHandle.standardError.write(Data("""
+func usage(problem: String? = nil) -> Never {
+    FileHandle.standardError.write(Data(((problem.map { "macagency: \($0)\n" } ?? "") + """
         usage: macagency setup [--statusline] | remove | install | uninstall | status | doctor | app | statusline | mcp
+               macagency install [--agent A|all] [--dry-run] [--replace-claudebar] [--hook agent/module]
+               macagency uninstall [--agent A|all] [--dry-run]
                macagency menu-state | settings | launch | pin | expired | warnings | versions | usage | respond
 
-        """.utf8))
+        """).utf8))
     exit(2)
+}
+
+/// 설치·제거 명령의 인자 검사: 모르는 인자(예: --help, 에이전트 이름만 쓴 것)나 값이 빠진 옵션이 있으면
+/// 아무것도 하지 않고 사용법을 보인다. 예전엔 `uninstall --help`가 모든 에이전트 제거로 실행됐다
+func checkOptions(_ flags: Set<String>, valued: Set<String> = []) {
+    var index = 1
+    while index < args.count {
+        let arg = args[index]
+        if valued.contains(arg) {
+            guard index + 1 < args.count, !args[index + 1].hasPrefix("--") else { usage(problem: "\(arg)에 값이 없습니다") }
+            index += 2
+            continue
+        }
+        guard flags.contains(arg) else { usage(problem: arg == "--help" || arg == "-h" ? nil : "모르는 인자: \(arg)") }
+        index += 1
+    }
 }
 
 func option(_ name: String) -> String? {
@@ -58,7 +76,7 @@ func option(_ name: String) -> String? {
 func agents() -> [String] {
     let chosen = option("--agent") ?? "all"
     if chosen == "all" { return Hooks.agents }
-    guard Hooks.agents.contains(chosen) else { usage() }
+    guard Hooks.agents.contains(chosen) else { usage(problem: "모르는 에이전트: \(chosen)") }
     return [chosen]
 }
 
@@ -68,11 +86,13 @@ var installer = Installer(ctx: ctx, app: hostApp)
 switch (args.first ?? "", args.count) {
 // ---- 설치
 case ("setup", _):
+    checkOptions(["--statusline"])
     guard let hostApp else { fail("setup", CommandError("MacAgency.app 안의 macagency-cli로 실행하세요 (app/package.sh로 만든 dist/MacAgency.app)")) }
     exit(installer.setup(from: hostApp, statusline: args.contains("--statusline"), emit: { print($0) }) ? 0 : 1)
 case ("remove", 1):
     installer.remove(emit: { print($0) })
 case ("install", _):
+    checkOptions(["--dry-run", "--replace-claudebar"], valued: ["--agent", "--hook"])
     do {
         let results = try agents().map { try installer.installAgent($0, dryRun: dryRun, replaceClaudebar: args.contains("--replace-claudebar"),
                                                                      hook: option("--hook")) }
@@ -81,6 +101,7 @@ case ("install", _):
         exit(refused && !dryRun ? 1 : 0)
     } catch { fail("install", error) }
 case ("uninstall", _):
+    checkOptions(["--dry-run"], valued: ["--agent"])
     do { emit(.array(try agents().map { .object(try installer.uninstallAgent($0, dryRun: dryRun)) }), indent: 2) } catch { fail("uninstall", error) }
 case ("status", 1):
     emit(.object(Manifest.load(ctx)), indent: 2)
