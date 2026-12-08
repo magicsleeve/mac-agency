@@ -75,6 +75,16 @@ import Testing
         #expect(ids.firstIndex(of: "kiro")! < ids.firstIndex(of: "claude")!)
     }
 
+    @Test func menuHotkeySetting() throws {
+        let box = Sandbox()
+        #expect(UserSettings.load(box.ctx)["app.hotkey"] == "")
+        #expect(try UserSettings.set("app.hotkey", "ctrl+opt:46:M", box.ctx)["app.hotkey"] == "ctrl+opt:46:M")
+        #expect(try UserSettings.set("app.hotkey", "", box.ctx)["app.hotkey"] == "")
+        for bad in ["shift:46:M", "ctrl:46", "ctrl+ctrl:46:M", "hyper:46:M", "ctrl:999:M"] {
+            #expect(throws: CommandError.self) { try UserSettings.set("app.hotkey", bad, box.ctx) }
+        }
+    }
+
     @Test func settingsValidateAndReset() throws {
         let box = Sandbox()
         #expect(try UserSettings.set("app.width", "460", box.ctx)["app.width"] == 460)

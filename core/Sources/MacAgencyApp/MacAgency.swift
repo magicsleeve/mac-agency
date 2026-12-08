@@ -4,6 +4,7 @@
 // 버튼은 MacAgencyCore(Pending.respond 등)를 부른다. 키체인에 접근하지 않는다.
 // 대기열 폴더가 바뀌면 즉시, 메뉴가 열려 있는 동안엔 30초마다 다시 읽는다.
 import AppKit
+import Carbon.HIToolbox
 import MacAgencyCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -394,6 +395,102 @@ final class KeyboardWatcher {
     deinit { stop() }
 }
 
+/// 설정 app.hotkey: 메뉴를 여닫는 전역 단축키. Carbon RegisterEventHotKey는 정한 조합만 받으므로
+/// 손쉬운 사용·입력 모니터링 권한이 필요 없다. 다른 앱이 같은 조합을 먼저 등록했으면 실패한다. 메인 스레드에서만 쓴다.
+final class MenuHotKey {
+    private var ref: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var current = ""
+    private(set) var failed = false
+    var suspended = false { didSet { apply(current, force: true) } }
+
+    /// "ctrl+opt:46:M" → (키 코드, Carbon 수정키)
+    static func parse(_ text: String) -> (UInt32, UInt32)? {
+        let parts = text.split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count == 3, let code = UInt32(parts[1]) else { return nil }
+        var mods: UInt32 = 0
+        for mod in parts[0].split(separator: "+") {
+            switch mod {
+            case "cmd": mods |= UInt32(cmdKey)
+            case "opt": mods |= UInt32(optionKey)
+            case "ctrl": mods |= UInt32(controlKey)
+            case "shift": mods |= UInt32(shiftKey)
+            default: return nil
+            }
+        }
+        return (code, mods)
+    }
+
+    /// 화면 표시: "ctrl+opt:46:M" → "⌃⌥M"
+    static func display(_ text: String) -> String {
+        let parts = text.split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count == 3 else { return "" }
+        let mods = Set(parts[0].split(separator: "+").map(String.init))
+        return (mods.contains("ctrl") ? "⌃" : "") + (mods.contains("opt") ? "⌥" : "") + (mods.contains("shift") ? "⇧" : "")
+            + (mods.contains("cmd") ? "⌘" : "") + parts[2]
+    }
+
+    /// 눌린 키 → 저장 형식. cmd·opt·ctrl 중 하나가 없으면 nil
+    static func encode(_ event: NSEvent) -> String? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        var mods: [String] = []
+        if flags.contains(.command) { mods.append("cmd") }
+        if flags.contains(.option) { mods.append("opt") }
+        if flags.contains(.control) { mods.append("ctrl") }
+        guard !mods.isEmpty else { return nil }
+        if flags.contains(.shift) { mods.append("shift") }
+        let names: [UInt16: String] = [49: "Space", 36: "↩", 48: "⇥", 123: "←", 124: "→", 125: "↓", 126: "↑",
+                                        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
+                                        98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12"]
+        let label = names[event.keyCode] ?? (event.charactersIgnoringModifiers ?? "").uppercased()
+        guard !label.isEmpty, label.count <= 8, !label.contains(":") else { return nil }
+        return mods.joined(separator: "+") + ":\(event.keyCode):" + label
+    }
+
+    func apply(_ text: String, force: Bool = false) {
+        guard force || text != current else { return }
+        current = text
+        if let ref { UnregisterEventHotKey(ref) }
+        ref = nil
+        failed = false
+        guard !suspended, let (code, mods) = Self.parse(text) else { return }
+        installHandler()
+        var newRef: EventHotKeyRef?
+        let id = EventHotKeyID(signature: OSType(0x4D41_4759), id: 1)  // 'MAGY'
+        if RegisterEventHotKey(code, mods, id, GetApplicationEventTarget(), 0, &newRef) == noErr {
+            ref = newRef
+        } else {
+            failed = true
+        }
+    }
+
+    private func installHandler() {
+        guard handler == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            DispatchQueue.main.async { MenuHotKey.toggleMenu() }
+            return noErr
+        }, 1, &spec, nil, &handler)
+    }
+
+    /// MenuBarExtra는 여는 API가 없어 상태 막대 버튼을 누른다
+    static func toggleMenu() {
+        func find(_ view: NSView?) -> NSStatusBarButton? {
+            guard let view else { return nil }
+            if let button = view as? NSStatusBarButton { return button }
+            for sub in view.subviews { if let button = find(sub) { return button } }
+            return nil
+        }
+        for window in NSApp.windows where window.className.contains("StatusBarWindow") {
+            if let button = find(window.contentView) {
+                NSApp.activate(ignoringOtherApps: true)
+                button.performClick(nil)
+                return
+            }
+        }
+    }
+}
+
 // MARK: - 상태
 
 @MainActor
@@ -404,6 +501,8 @@ final class Store: ObservableObject {
     @Published var settings: [String: SettingValue] = [:]
     private var watchers: [DirectoryWatcher] = []
     private let keyboard = KeyboardWatcher()
+    let hotKey = MenuHotKey()
+    @Published var hotKeyFailed = false
     private var timer: Timer?
     private var scheduled = false
 
@@ -453,6 +552,7 @@ final class Store: ObservableObject {
             if let loaded = state?.settings, loaded.schema == supportedSettingsSchema { settings = loaded.values }
             error = nil
             keyboard.update(active: settings["keyboard.dismiss_on_typing"] == .bool(true) && pendingCount > 0)
+            updateHotKey()
         } catch {
             self.error = L("상태 형식 오류: ", "State format error: ") + error.localizedDescription
         }
@@ -528,6 +628,11 @@ final class Store: ObservableObject {
             _ = await core { Pins.remove(agent, session, coreContext) }
             await refresh()
         }
+    }
+
+    func updateHotKey() {
+        if case .string(let text)? = settings["app.hotkey"] { hotKey.apply(text) } else { hotKey.apply("") }
+        hotKeyFailed = hotKey.failed
     }
 
     func setSetting(_ key: String, _ value: SettingValue) {
@@ -1329,6 +1434,15 @@ struct SettingsView: View {
                 }
                 sizePicker(L("최대 높이", "Maximum height"), "app.max_height", fallback: [480, 620, 800, 1000]) { "\($0) pt" }
                 VStack(alignment: .leading, spacing: 1) {
+                    HotKeyRow()
+                    Text(store.hotKeyFailed
+                         ? L("다른 앱이 이미 쓰는 단축키예요. 다른 조합을 골라 주세요.", "Another app already uses this shortcut. Pick another.")
+                         : L("어디서든 이 키로 메뉴를 열고 닫아요. ⌘·⌥·⌃ 중 하나를 포함해야 해요.",
+                             "Opens and closes the menu from anywhere. Include ⌘, ⌥ or ⌃."))
+                        .font(.caption2).foregroundStyle(store.hotKeyFailed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
                     NumberSettingRow(title: L("터미널로 돌아왔다고 볼 시간", "Time back in the terminal"),
                                      key: "focus.return_delay_seconds", unit: L("초", "s"), range: 0...30)
                     Text(L("터미널이 이 시간 동안 계속 앞에 있어야 돌아온 것으로 봐요. 전체 화면을 넘기며 스쳐 가는 건 무시해요. 0이면 바로.",
@@ -1447,6 +1561,59 @@ struct SettingsView: View {
 
     private func saveAgentOrder(_ order: [String]) {
         store.setSetting("agents.order", .string(order.joined(separator: ",")))
+    }
+}
+
+/// 메뉴 열기 단축키 입력: 누르면 다음 키 조합을 기록한다 (Esc 취소, ⌫ 지우기). 앱 안의 키만 보므로 권한이 필요 없다
+struct HotKeyRow: View {
+    @EnvironmentObject var store: Store
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    private var value: String { if case .string(let text)? = store.settings["app.hotkey"] { return text } else { return "" } }
+
+    var body: some View {
+        HStack {
+            Text(L("메뉴 열기 단축키", "Shortcut to open the menu")).font(.callout)
+            Spacer()
+            Button(recording ? L("키를 누르세요…", "Press keys…")
+                   : (value.isEmpty ? L("없음", "None") : MenuHotKey.display(value))) {
+                recording ? stop() : start()
+            }
+            .font(.callout.monospaced())
+            if !value.isEmpty && !recording {
+                Button { store.setSetting("app.hotkey", .string("")) } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help(L("단축키 지우기", "Clear shortcut"))
+            }
+        }
+        .onDisappear { stop() }
+    }
+
+    private func start() {
+        recording = true
+        store.hotKey.suspended = true  // 기록 중엔 지금 단축키가 메뉴를 닫지 않게
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            switch event.keyCode {
+            case 53: stop()  // Esc
+            case 51, 117:  // ⌫, ⌦
+                store.setSetting("app.hotkey", .string(""))
+                stop()
+            default:
+                guard let text = MenuHotKey.encode(event) else { NSSound.beep(); return nil }
+                store.setSetting("app.hotkey", .string(text))
+                stop()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+        store.hotKey.suspended = false
+        store.updateHotKey()
     }
 }
 

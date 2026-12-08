@@ -15,6 +15,9 @@ public enum UserSettings {
     static let numberRanges: [String: (Double, Double)] = ["focus.return_delay_seconds": (0, 30)]
     /// 메뉴·설정의 에이전트 순서 (쉼표로 구분한 에이전트 id). 빠진 에이전트는 기본 순서대로 뒤에 붙는다
     static let orderKey = "agents.order"
+    /// 메뉴 열기 단축키: "" = 없음, 아니면 "<수정키 +로 연결>:<키 코드>:<표시 글자>" (예: "ctrl+opt:46:M").
+    /// 수정키는 cmd·opt·ctrl·shift이고 shift만으로는 안 된다
+    static let hotkeyKey = "app.hotkey"
     public static let defaultAgentOrder = MenuState.agents.map { $0.0 }
     static let textKeys: Set<String> = ["launch.terminal", "launch.claude.command", "launch.codex.command",
                                         "launch.copilot.command", "launch.kiro.command"]
@@ -44,6 +47,7 @@ public enum UserSettings {
         values["launch.copilot.command"] = "copilot"
         values["launch.kiro.command"] = "kiro-cli"
         values[orderKey] = .string(defaultAgentOrder.joined(separator: ","))
+        values[hotkeyKey] = ""
         return values
     }()
 
@@ -51,6 +55,10 @@ public enum UserSettings {
 
     static func valid(_ key: String, _ value: JSON) -> Bool {
         guard defaults[key] != nil else { return false }
+        if key == hotkeyKey {
+            guard let text = value.string else { return false }
+            return text.isEmpty || validHotkey(text)
+        }
         if key == orderKey {
             guard let ids = value.string.map(orderIDs) else { return false }
             return !ids.isEmpty && Set(ids).count == ids.count && ids.allSatisfy(defaultAgentOrder.contains)
@@ -69,6 +77,15 @@ public enum UserSettings {
             return low <= number && number <= high
         }
         return value.bool != nil
+    }
+
+    static func validHotkey(_ text: String) -> Bool {
+        let parts = text.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, let code = Int(parts[1]), (0...255).contains(code),
+              !parts[2].isEmpty, parts[2].count <= 8 else { return false }
+        let mods = parts[0].split(separator: "+").map(String.init)
+        let known: Set<String> = ["cmd", "opt", "ctrl", "shift"]
+        return !mods.isEmpty && Set(mods).count == mods.count && mods.allSatisfy(known.contains) && mods.contains { $0 != "shift" }
     }
 
     static func orderIDs(_ text: String) -> [String] {
@@ -111,6 +128,8 @@ public enum UserSettings {
         } else if numberRanges[key] != nil {
             guard let number = Double(text.pyStrip) else { throw CommandError("\(key)는 숫자여야 합니다 (예: 2.0)") }
             value = .double((number * 100).rounded() / 100)
+        } else if key == hotkeyKey {
+            value = .string(text.pyStrip)
         } else if key == orderKey {
             value = .string(orderIDs(text).joined(separator: ","))
         } else if choices[key] != nil || textKeys.contains(key) {
@@ -121,6 +140,9 @@ public enum UserSettings {
             throw CommandError("\(key)는 true 또는 false여야 합니다")
         }
         guard valid(key, value) else {
+            if key == hotkeyKey {
+                throw CommandError("\(key)는 비우거나 \"ctrl+opt:46:M\" 형식이어야 합니다 (수정키 cmd·opt·ctrl 중 하나 이상)")
+            }
             if key == orderKey {
                 throw CommandError("\(key)는 쉼표로 구분한 에이전트 목록이어야 합니다 (가능: \(defaultAgentOrder.joined(separator: ", ")))")
             }
