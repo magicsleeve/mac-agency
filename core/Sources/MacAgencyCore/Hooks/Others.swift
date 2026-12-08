@@ -180,6 +180,66 @@ public struct CopilotV1_0: HookModule {
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? { nil }
 }
 
+/// Kiro CLI 3.x(V3 엔진) 훅 변환기. 훅은 ~/.kiro/hooks/macagency.json 파일 하나에 둔다(layout "kiro").
+/// PermissionRequest(3.4+)는 정책상 승인이 필요한 호출에만 실행되고, Kiro 자체 승인 프롬프트는 훅이 끝난 뒤에 뜬다
+/// (2026-12-08, 3.8.1 실측: 훅 종료 0.02초 뒤 프롬프트). 그래서 터미널을 보고 있으면 바로 넘기고(skip),
+/// 알림 중 돌아오면 거두고 넘긴다(handoff). 결정 형식은 문서 기준: hookSpecificOutput.decision.behavior allow|deny.
+/// Stop 입력에는 마지막 메시지가 없고(session_id·cwd·running_jobs), 답장으로 이어가는 형식은 확인되지 않아 알림만 띄운다.
+public struct KiroV3: HookModule {
+    public let agent = "kiro"
+    public let name = "kiro/v3"
+    public let minVersion = "3.4"
+    public let maxVersion: String? = "4.0"
+    public let verified = "3.8.1"
+    public let configPath = "~/.kiro/hooks/macagency.json"
+    public let layout = "kiro"
+    public let events = [("PermissionRequest", EventSpec(1800, matcher: "*")), ("Stop", EventSpec(30))]
+    public let statusEvents = [("SessionStart", EventSpec(10)), ("UserPromptSubmit", EventSpec(10)),
+                               ("PostToolUse", EventSpec(10, matcher: "*")), ("SessionEnd", EventSpec(10))]
+    let label = "Kiro"
+
+    public init() {}
+
+    public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
+        guard let session = payload["session_id"]?.string, !session.isEmpty else { return nil }
+        if event == "SessionStart" { return (session, "started") }
+        return (session, event == "SessionEnd" ? "ended" : "working")
+    }
+
+    public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
+        let cwd = text(payload, "cwd")
+        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(text(payload, "session_id"))), ("focus", "skip")]
+        if event == "PermissionRequest" {
+            guard let tool = payload["tool_name"]?.string, !tool.isEmpty, let input = payload["tool_input"] else {
+                throw PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
+            }
+            let (subtitle, body) = Summary.summarizeTool(tool, input, ctx)
+            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
+                ("subtitle", .string(subtitle)), ("actions", ["allow", "deny"]),
+                ("detail", .string(Summary.toolDetail(tool, input))),
+                // 훅이 끝나야 Kiro 프롬프트가 뜬다: 넘길 때 메뉴에 "터미널에서 답하세요" 카드를 남긴다
+                ("cancel_on_focus", true), ("handoff", true), ("timeout", .double(timeout(event) - 60)),
+                ("log", ["hook": .string(name), "tool": .string(tool),
+                         "capability": payload["permission"]?["capability"] ?? .null]),
+            ] + common)
+        }
+        if event == "Stop" {
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), I18n.t("finished", ctx), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("wait", false), ("log", ["hook": .string(name)]),
+            ] + common)
+        }
+        return nil
+    }
+
+    public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
+        let outcome = result["outcome"]?.string ?? ""
+        guard event == "PermissionRequest", outcome == "allow" || outcome == "deny" else { return nil }
+        var decision: JSONObject = ["behavior": .string(outcome)]
+        if outcome == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
+        return ["hookSpecificOutput": ["decision": .object(decision)]]
+    }
+}
+
 /// Antigravity CLI(agy) 1.5.x 훅 변환기.
 /// PreToolUse는 권한이 필요 없는 호출에도 매번 실행돼 등록하지 않는다(events에 없음). 변환만 지원한다.
 public struct AntigravityV1_5: HookModule {

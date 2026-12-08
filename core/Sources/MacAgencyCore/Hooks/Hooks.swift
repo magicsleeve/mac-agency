@@ -47,8 +47,9 @@ public enum Hooks {
         "codex": [CodexV0_172()],
         "copilot": [CopilotV1_0()],
         "antigravity": [AntigravityV1_5()],
+        "kiro": [KiroV3()],
     ]
-    public static let agents = ["claude", "codex", "copilot", "antigravity"]
+    public static let agents = ["claude", "codex", "copilot", "antigravity", "kiro"]
 
     /// 'codex/v0_172' 형식의 이름으로 변환기를 찾는다
     public static func load(_ name: String) -> HookModule? {

@@ -27,7 +27,7 @@ public enum Manifest {
 
 /// 에이전트 실행 파일 찾기, 버전 읽기, 업데이트 감지용 지문
 public enum Versions {
-    static let binaries = ["claude": "claude", "codex": "codex", "copilot": "copilot", "antigravity": "agy"]
+    static let binaries = ["claude": "claude", "codex": "codex", "copilot": "copilot", "antigravity": "agy", "kiro": "kiro-cli"]
     static let extraPath = ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
 
     /// "2.1.333 (Claude Code)" → [2, 1, 333]

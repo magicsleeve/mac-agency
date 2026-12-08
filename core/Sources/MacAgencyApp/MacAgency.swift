@@ -207,11 +207,11 @@ enum BundleSetup {
         alert.messageText = updating ? L("MacAgency 업데이트", "Update MacAgency") : L("MacAgency 설치", "Install MacAgency")
         alert.informativeText = L("""
             • 앱을 ~/Applications에 복사해요.
-            • 설치된 에이전트(Claude Code, Codex, Copilot, Antigravity)에 훅을 등록해요. 바뀌는 설정 파일은 백업해요.
+            • 설치된 에이전트(Claude Code, Codex, Copilot, Antigravity, Kiro)에 훅을 등록해요. 바뀌는 설정 파일은 백업해요.
             • 로그인하면 메뉴 막대 앱이 자동으로 켜져요.
             """, """
             • Copies the app to ~/Applications.
-            • Adds hooks to the agents you have (Claude Code, Codex, Copilot, Antigravity). Changed config files are backed up.
+            • Adds hooks to the agents you have (Claude Code, Codex, Copilot, Antigravity, Kiro). Changed config files are backed up.
             • Starts the menu bar app at login.
             """)
         let statusLine = NSButton(checkboxWithTitle: L("Claude Code 사용량 표시 (상태표시줄 연결, 다른 상태표시줄이 있으면 건너뜀)",
@@ -1379,6 +1379,7 @@ struct SettingsView: View {
                 TextSettingRow(title: "Claude", key: "launch.claude.command")
                 TextSettingRow(title: "Codex", key: "launch.codex.command")
                 TextSettingRow(title: "Copilot", key: "launch.copilot.command")
+                TextSettingRow(title: "Kiro", key: "launch.kiro.command")
 
                 header(L("에이전트", "Agents"))
                 ForEach(menuAgents, id: \.0) { id, label in
@@ -1415,8 +1416,8 @@ struct SettingsView: View {
     }
 
     private var menuAgents: [(String, String)] {
-        let labels = ["claude": "Claude", "codex": "Codex", "copilot": "Copilot", "antigravity": "Antigravity"]
-        return ["claude", "codex", "copilot", "antigravity"]
+        let labels = ["claude": "Claude", "codex": "Codex", "copilot": "Copilot", "antigravity": "Antigravity", "kiro": "Kiro"]
+        return ["claude", "codex", "copilot", "antigravity", "kiro"]
             .filter { store.settings["agents.\($0).enabled"] != nil }
             .map { ($0, labels[$0] ?? $0) }
     }

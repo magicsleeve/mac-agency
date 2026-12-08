@@ -11,7 +11,7 @@ How many tokens are left? Check with your eyes.
 
 Mac Agency is a simple menu bar app for people who are too lazy to switch screens, or who just love working from the couch.
 
-Works with **Claude Code**, **Codex CLI**, **GitHub Copilot CLI** and **Antigravity CLI** on macOS.
+Works with **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, **Antigravity CLI** and **Kiro CLI** on macOS.
 
 ## Install
 

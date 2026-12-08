@@ -10,7 +10,7 @@ the steps below build the same app from source.
 
 ## Requirements
 
-- macOS 13 or later, with any of Claude Code, Codex CLI, GitHub Copilot CLI or Antigravity CLI installed.
+- macOS 13 or later, with any of Claude Code, Codex CLI, GitHub Copilot CLI, Antigravity CLI or Kiro CLI installed.
 - To build from source: Command Line Tools for Xcode (`swift`). Check with `xcode-select -p`.
   If it fails, run `xcode-select --install`, ask the user to click **Install** in the dialog, and wait until it finishes.
 

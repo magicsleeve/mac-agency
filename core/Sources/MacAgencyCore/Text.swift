@@ -154,7 +154,7 @@ public enum Summary {
         return text.scalarCount <= limit ? text : text.scalarPrefix(limit - 1) + "…"
     }
 
-    static let shellTools: Set<String> = ["bash", "shell", "run_command", "exec_command"]
+    static let shellTools: Set<String> = ["bash", "shell", "run_command", "exec_command", "execute_bash"]
 
     static func commandText(_ toolInput: JSON) -> String {
         let inp = toolInput.object ?? JSONObject()

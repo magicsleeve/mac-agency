@@ -14,7 +14,7 @@ public enum UserSettings {
     ]
     static let numberRanges: [String: (Double, Double)] = ["focus.return_delay_seconds": (0, 30)]
     static let textKeys: Set<String> = ["launch.terminal", "launch.claude.command", "launch.codex.command",
-                                        "launch.copilot.command"]
+                                        "launch.copilot.command", "launch.kiro.command"]
 
     public static let defaults: JSONObject = {
         var values: JSONObject = [
@@ -37,6 +37,7 @@ public enum UserSettings {
         values["launch.claude.command"] = "claude"
         values["launch.codex.command"] = "codex"
         values["launch.copilot.command"] = "copilot"
+        values["launch.kiro.command"] = "kiro-cli"
         return values
     }()
 

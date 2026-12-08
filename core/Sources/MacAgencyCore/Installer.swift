@@ -11,7 +11,7 @@ public struct Installer {
     static let marker = "macagency-hook"  // 이 문자열이 든 명령은 macAgency 훅으로 보고 교체·제거한다
     static let claudebar = "claudebar/permission_hook.py"
     static let mcpName = "macagency"
-    public static let mcpAgents = ["claude", "codex", "copilot"]  // 상태 훅이 있어 세션을 찾을 수 있는 에이전트
+    public static let mcpAgents = ["claude", "codex", "copilot", "kiro"]  // 상태 훅이 있어 세션을 찾을 수 있는 에이전트
     static let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
     public var ctx: Context
@@ -59,13 +59,24 @@ public struct Installer {
 
     static func entry(_ layout: String, _ command: String, _ spec: EventSpec) -> JSON {
         if layout == "flat" { return handler(layout, command, spec) }
+        if layout == "kiro" { return kiroEntry("macagency", "", command, spec) }
         var group = JSONObject()
         if let matcher = spec.matcher { group["matcher"] = .string(matcher) }
         group["hooks"] = .array([handler(layout, command, spec)])
         return .object(group)
     }
 
+    /// Kiro V3 훅 파일 항목: {"version": "v1", "hooks": [{name, trigger, matcher, action: {type, command}, timeout}]}
+    static func kiroEntry(_ name: String, _ event: String, _ command: String, _ spec: EventSpec) -> JSON {
+        var item: JSONObject = ["name": .string(event.isEmpty ? name : "\(name)-\(event)"), "trigger": .string(event)]
+        if let matcher = spec.matcher { item["matcher"] = .string(matcher) }
+        item["action"] = ["type": "command", "command": .string(command)]
+        item["timeout"] = .int(spec.timeout)
+        return .object(item)
+    }
+
     static func isOurs(_ handler: JSON, _ fragment: String = marker) -> Bool {
+        if let action = handler.object?["action"] { return isOurs(action, fragment) }  // Kiro 항목
         guard let command = handler.object?["command"] else { return false }
         return command.pythonStr.contains(fragment)
     }
@@ -73,6 +84,12 @@ public struct Installer {
     /// section의 모든 이벤트에서 fragment가 든 명령을 지운다. 지운 이벤트 이름 목록을 돌려준다
     @discardableResult
     static func removeCommands(_ data: inout JSONObject, _ key: String, _ fragment: String) -> [String] {
+        if let list = data[key]?.array {  // Kiro: 항목 배열
+            let kept = list.filter { !isOurs($0, fragment) }
+            let removed = list.filter { isOurs($0, fragment) }.compactMap { $0["trigger"]?.string }
+            data[key] = .array(kept)
+            return removed
+        }
         guard var section = data[key]?.object else { return [] }
         var removed: [String] = []
         for (event, value) in section.pairs {
@@ -100,6 +117,17 @@ public struct Installer {
 
     func applyInstall(_ data: JSONObject, _ module: HookModule) throws -> JSONObject {
         var result = data
+        if module.layout == "kiro" {
+            if let existing = result["hooks"], existing.array == nil { throw CommandError("\(module.configPath)의 hooks 항목이 배열이 아닙니다") }
+            Installer.removeCommands(&result, "hooks", Installer.marker)
+            var list = result["hooks"]?.array ?? []
+            for (event, spec) in Hooks.installedEvents(module) {
+                list.append(Installer.kiroEntry("macagency", event, command(module, event), spec))
+            }
+            result["version"] = "v1"
+            result["hooks"] = .array(list)
+            return result
+        }
         let key = Installer.section(module.layout)
         if let existing = result[key], existing.object == nil {
             throw CommandError("\(module.configPath)의 \(key) 항목이 객체가 아닙니다")
@@ -120,7 +148,7 @@ public struct Installer {
         var found: [String] = []
         func walk(_ value: JSON) {
             if let object = value.object {
-                if isOurs(value) { found.append(object["command"]?.pythonStr ?? "") }
+                if isOurs(value), let command = object["command"] { found.append(command.pythonStr) }
                 object.pairs.forEach { walk($0.1) }
             } else if let items = value.array {
                 items.forEach(walk)
@@ -158,6 +186,14 @@ public struct Installer {
     // MARK: - MCP 서버 등록 (에이전트 자체 CLI로)
 
     func mcpCLI(_ agent: String, _ binary: String, _ action: String) -> [String] {
+        if agent == "kiro" {  // kiro-cli mcp: --name·--command·--args 옵션, get 대신 list(출력에 명령 경로)
+            switch action {
+            case "add": return [binary, "mcp", "add", "--name", Installer.mcpName, "--scope", "global", "--command", cliPath,
+                                "--args", #"["mcp", "--agent", "kiro"]"#]
+            case "remove": return [binary, "mcp", "remove", "--name", Installer.mcpName, "--scope", "global"]
+            default: return [binary, "mcp", "list", "global"]
+            }
+        }
         let scope = agent == "claude" ? ["--scope", "user"] : []
         switch action {
         case "add": return [binary, "mcp", "add"] + scope + [Installer.mcpName, "--", cliPath, "mcp", "--agent", agent]
@@ -261,6 +297,16 @@ public struct Installer {
             var updated = data
             for key in ["hooks", "macagency-notifications"] { Installer.removeCommands(&updated, key, Installer.marker) }
             if JSON.object(updated) == ["version": 1] && (path as NSString).lastPathComponent == "macagency.json" { updated = [:] }
+            // Kiro: 우리 파일에 남은 훅이 없으면 파일을 지운다 (빈 파일은 Kiro가 형식 오류로 본다)
+            if updated["hooks"]?.array?.isEmpty == true && (path as NSString).lastPathComponent == "macagency.json" {
+                if dryRun || !Files.exists(path) {
+                    results.append(["path": .string(path), "status": .string(Files.exists(path) ? "would-remove" : "absent")])
+                } else {
+                    Files.remove(path)
+                    results.append(["path": .string(path), "status": "written"])
+                }
+                continue
+            }
             let status = Files.exists(path) ? try Installer.writeConfig(path, updated, dryRun: dryRun) : "absent"
             results.append(["path": .string(path), "status": .string(status)])
         }
@@ -467,7 +513,7 @@ public struct Installer {
         }
         if !found {
             ok = false
-            step("✗", "에이전트", "지원하는 에이전트를 찾지 못했습니다 (Claude Code, Codex CLI, Copilot CLI, Antigravity CLI)")
+            step("✗", "에이전트", "지원하는 에이전트를 찾지 못했습니다 (Claude Code, Codex CLI, Copilot CLI, Antigravity CLI, Kiro CLI)")
         }
         do {
             let status = try appOperation(operation, dryRun: false, source: installedApp)["status"]?.string ?? ""

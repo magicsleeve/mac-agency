@@ -11,7 +11,7 @@
 
 Mac Agency는 화면 전환조차 귀찮은 사람, 혹은 소파에서 일하는 게 좋은 사람을 위한 간단한 메뉴 막대 앱입니다.
 
-macOS에서 **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, **Antigravity CLI**와 함께 동작합니다.
+macOS에서 **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, **Antigravity CLI**, **Kiro CLI**와 함께 동작합니다.
 
 ## 설치
 
