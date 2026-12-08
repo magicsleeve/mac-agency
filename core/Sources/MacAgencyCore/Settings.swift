@@ -32,6 +32,7 @@ public enum UserSettings {
             "keyboard.dismiss_on_typing": false,
             "usage.copilot_github": true,
             "usage.kiro_cli": true,
+            "usage.antigravity_cli": true,
         ]
         for agent in Hooks.agents { values["agents.\(agent).enabled"] = true }
         values["launch.terminal"] = "open -a Terminal {script}"

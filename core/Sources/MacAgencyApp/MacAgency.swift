@@ -1375,6 +1375,10 @@ struct SettingsView: View {
                        L("메뉴를 열 때 10분마다 kiro-cli로 /usage를 실행해요(kiro-cli가 로그인된 계정으로 네트워크 요청). 끄면 세션 기록의 이번 달 크레딧 합계만 보여요.",
                          "Runs /usage with kiro-cli every 10 minutes while the menu is open (network, using kiro-cli's login). Turn off to show only this month's total from session logs."))
 
+                toggle(L("Antigravity 한도를 agy로 가져오기", "Fetch Antigravity limits with agy"), "usage.antigravity_cli",
+                       L("메뉴를 열 때 10분마다 agy로 /usage를 실행해요(agy가 로그인된 계정으로 네트워크 요청, 약 10초). 끄면 Antigravity 사용량은 표시하지 않아요.",
+                         "Runs /usage with agy every 10 minutes while the menu is open (network, using agy's sign-in, about 10 s). Turn off to hide Antigravity usage."))
+
                 header(L("새 세션 (+)", "New session (+)"))
                 TextSettingRow(title: L("터미널 명령", "Terminal command"), key: "launch.terminal")
                 Text(L("{script}: 폴더로 이동해 에이전트를 실행하는 스크립트. {folder} {agent} {command}도 쓸 수 있어요. 기본값은 macOS 터미널.",

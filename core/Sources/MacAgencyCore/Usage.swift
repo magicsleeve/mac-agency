@@ -204,6 +204,27 @@ public enum Usage {
         return turns
     }
 
+    /// 설정(usage.antigravity_cli)을 켰으면 agy /usage로 가져온 그룹별 한도. 로컬 기록은 없어 끄면 표시하지 않는다
+    static func antigravity(now: Double? = nil, _ ctx: Context) -> [JSON] {
+        let now = now ?? Files.now
+        guard UserSettings.load(ctx)["usage.antigravity_cli"]?.truthy == true else {
+            return [row(I18n.t("usage", ctx), note: I18n.t("usage_unavailable", ctx))]
+        }
+        let record = AntigravityQuota.cached(now: now, ctx)
+        var rows: [JSON] = []
+        for bucket in record?["data"]?["buckets"]?.array ?? [] {
+            guard let remaining = bucket["remaining_fraction"]?.double else { continue }
+            let window = bucket["window"]?.string ?? ""
+            let label = window == "weekly" ? I18n.t("window_weekly", ctx) : window == "daily" ? I18n.t("window_daily", ctx)
+                : bucket["name"]?.string ?? window
+            rows.append(row(label, percent: ((1 - remaining) * 1000).rounded() / 10, resetsAt: epoch(bucket["reset_time"]),
+                            asOf: record?["fetched_at"] ?? .null, note: bucket["group"]?.string ?? ""))
+        }
+        if !rows.isEmpty { return rows }
+        let error = record?["error"]?.string ?? ""
+        return [row(I18n.t("usage", ctx), note: I18n.t(error.isEmpty ? "agy_quota_loading" : "agy_quota_" + error.replacingOccurrences(of: "-", with: "_"), ctx))]
+    }
+
     /// 설정(usage.kiro_cli)을 켰으면 kiro-cli /usage로 가져온 한도, 아니면(또는 가져오지 못하면) 이번 달 크레딧 합계
     static func kiro(now: Double? = nil, _ ctx: Context) -> [JSON] {
         let now = now ?? Files.now
@@ -252,6 +273,7 @@ public enum Usage {
         case "codex": return codex(ctx)
         case "copilot": return copilot(ctx)
         case "kiro": return kiro(ctx)
+        case "antigravity": return antigravity(ctx)
         default: return [row(I18n.t("usage", ctx), note: I18n.t("usage_unavailable", ctx))]
         }
     }
@@ -337,11 +359,6 @@ public enum GithubQuota {
 /// V2 엔진으로 돌아 MacAgency 훅은 실행되지 않는다(3.9.0 확인). 실행마다 빈 세션 기록이 생겨 그 파일만 지운다.
 /// 메뉴가 그릴 때 캐시가 10분 넘었으면 뒤에서 새로 가져온다(GithubQuota와 같은 방식)
 public enum KiroQuota {
-    static let refreshSeconds = 600.0
-    static let retrySeconds = 120.0
-
-    static func cachePath(_ ctx: Context) -> String { ctx.stateHome + "/usage/kiro-cli.json" }
-    static func lockPath(_ ctx: Context) -> String { ctx.stateHome + "/usage/kiro-cli.lock" }
 
     static func group(_ text: String, _ pattern: String) -> [String]? {
         guard let regex = try? NSRegularExpression(pattern: pattern),
@@ -401,31 +418,80 @@ public enum KiroQuota {
     }
 
     @discardableResult
-    public static func refresh(_ ctx: Context) -> JSONObject {
+    public static func refresh(_ ctx: Context) -> JSONObject { CommandQuota.refresh("kiro-cli", fetch, ctx) }
+    static func cached(now: Double, _ ctx: Context) -> JSONObject? { CommandQuota.cached("kiro-cli", fetch, now: now, ctx) }
+}
+
+/// 에이전트 CLI로 한도를 가져오는 공통 부분: 캐시(usage/<이름>.json), 10분마다 뒤에서 갱신, 실패하면 2분 뒤 다시
+enum CommandQuota {
+    static let refreshSeconds = 600.0
+    static let retrySeconds = 120.0
+
+    static func cachePath(_ name: String, _ ctx: Context) -> String { ctx.stateHome + "/usage/\(name).json" }
+    static func lockPath(_ name: String, _ ctx: Context) -> String { ctx.stateHome + "/usage/\(name).lock" }
+
+    @discardableResult
+    static func refresh(_ name: String, _ fetch: (Context) -> JSONObject, _ ctx: Context) -> JSONObject {
         var record = fetch(ctx)
         record["fetched_at"] = .double(Files.now)
-        try? Files.atomicWrite(cachePath(ctx), JSON.object(record).dumps() + "\n")
-        Files.remove(lockPath(ctx))
+        try? Files.atomicWrite(cachePath(name, ctx), JSON.object(record).dumps() + "\n")
+        Files.remove(lockPath(name, ctx))
         return record
     }
 
-    static func startRefresh(now: Double, _ ctx: Context) {
-        let lock = lockPath(ctx)
+    static func startRefresh(_ name: String, _ fetch: @escaping (Context) -> JSONObject, now: Double, _ ctx: Context) {
+        let lock = lockPath(name, ctx)
         if let mtime = modificationTime(lock), now - mtime < 90 { return }  // 이미 가져오는 중
         try? FileManager.default.createDirectory(atPath: ctx.stateHome + "/usage", withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: lock, contents: Data(String(getpid()).utf8))
-        Background.run { refresh(ctx) }
+        Background.run { refresh(name, fetch, ctx) }
     }
 
     /// 캐시된 결과. 오래됐으면 뒤에서 새로 가져오게 하고, 그동안은 지난 결과를 돌려준다
-    static func cached(now: Double, _ ctx: Context) -> JSONObject? {
-        let record = Files.readJSON(cachePath(ctx))?.object
+    static func cached(_ name: String, _ fetch: @escaping (Context) -> JSONObject, now: Double, _ ctx: Context) -> JSONObject? {
+        let record = Files.readJSON(cachePath(name, ctx))?.object
         if let record {
             let age = now - (record["fetched_at"].flatMap { $0.truthy ? $0.double : nil } ?? 0)
-            if age >= ((record["error"]?.truthy ?? false) ? retrySeconds : refreshSeconds) { startRefresh(now: now, ctx) }
+            if age >= ((record["error"]?.truthy ?? false) ? retrySeconds : refreshSeconds) { startRefresh(name, fetch, now: now, ctx) }
         } else {
-            startRefresh(now: now, ctx)
+            startRefresh(name, fetch, now: now, ctx)
         }
         return record
     }
+}
+
+/// Antigravity 한도: agy -p "/usage" --output-format json (1.5.21 확인). 인증·네트워크는 agy가 한다(토큰·키체인 접근 없음).
+/// 대화를 만들지 않고(conversation_id 빈 값) 훅도 실행되지 않는다. 한 번에 약 9초. 설정 usage.antigravity_cli
+public enum AntigravityQuota {
+    /// {"command": {"name": "usage", "data": {"groups": [{"name", "buckets": [{"id", "name", "window", "remaining_fraction", "reset_time"}]}]}}}
+    static func parse(_ data: JSONObject) -> JSON? {
+        guard let groups = data["command"]?["data"]?["groups"]?.array else { return nil }
+        var buckets: [JSON] = []
+        for group in groups {
+            for bucket in group["buckets"]?.array ?? [] {
+                guard let remaining = bucket["remaining_fraction"]?.double else { continue }
+                buckets.append(["group": group["name"] ?? .null, "name": bucket["name"] ?? .null, "window": bucket["window"] ?? .null,
+                                "remaining_fraction": .double(remaining), "reset_time": bucket["reset_time"] ?? .null])
+            }
+        }
+        return buckets.isEmpty ? nil : .array(buckets)
+    }
+
+    static func fetch(_ ctx: Context) -> JSONObject {
+        guard let agy = Versions.findBinary("antigravity", ctx) else { return ["error": "agy-missing"] }
+        var status: Int32 = 0
+        let output = Processes.output(agy, ["-p", "/usage", "--output-format", "json"], timeout: 60, includeErrors: true, status: &status)
+        let line = output.pyLines.last { $0.hasPrefix("{") } ?? ""
+        guard status == 0, let data = (try? JSON.parse(line))?.object, data["status"]?.string == "SUCCESS" else {
+            let lower = output.lowercased()
+            let login = lower.contains("sign in") || lower.contains("login") || lower.contains("signed out")
+            return ["error": .string(login ? "login-needed" : "failed"), "detail": .string(output.pyStrip.scalarPrefix(200))]
+        }
+        guard let buckets = parse(data) else { return ["error": "failed", "detail": .string(line.scalarPrefix(200))] }
+        return ["data": ["buckets": buckets]]
+    }
+
+    @discardableResult
+    public static func refresh(_ ctx: Context) -> JSONObject { CommandQuota.refresh("antigravity-cli", fetch, ctx) }
+    static func cached(now: Double, _ ctx: Context) -> JSONObject? { CommandQuota.cached("antigravity-cli", fetch, now: now, ctx) }
 }
