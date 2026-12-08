@@ -1383,7 +1383,9 @@ struct AgentSection: View {
                 }
             case .expired(let item)?:
                 openApp(item.target_bundle)
-            default:
+            case .idle(let pin)?:
+                openApp(pin.target_bundle)  // 고정한 세션(진행 중 등): 그 창으로
+            case nil:
                 break
             }
         case .delete:
