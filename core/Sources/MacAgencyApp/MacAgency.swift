@@ -4,6 +4,7 @@
 // 버튼은 MacAgencyCore(Pending.respond 등)를 부른다. 키체인에 접근하지 않는다.
 // 대기열 폴더가 바뀌면 즉시, 메뉴가 열려 있는 동안엔 30초마다 다시 읽는다.
 import AppKit
+import Combine
 import Carbon.HIToolbox
 import MacAgencyCore
 import SwiftUI
@@ -491,6 +492,125 @@ final class MenuHotKey {
     }
 }
 
+/// 메뉴 키보드 조작 (설정 app.keyboard_nav). 메뉴 창이 맨 앞일 때 그 창의 키만 본다(로컬 모니터라 권한이 필요 없다).
+/// ⇥/⇧⇥ 에이전트 이동, 1–9 세션 아이콘(답장 입력칸 안에서는 ⌘1–9), ↩ 승인·보내기, ⌫ 취소, esc 메뉴 닫기.
+/// 입력칸에서 쓰는 중이면 ↩·⌫·숫자는 입력칸으로 보낸다. 메인 스레드에서만 쓴다.
+final class KeyboardNav: ObservableObject {
+    enum Key: Equatable { case select(Int), enter, delete }
+    struct Event { let agent: String; let key: Key }
+
+    @Published var focusedAgent: String?
+    @Published var active = false
+    /// 다시 보내지 않는 이벤트 (구역이 새로 만들어져도 지난 승인을 되풀이하지 않게 @Published를 쓰지 않는다)
+    let events = PassthroughSubject<Event, Never>()
+    var agentOrder: [String] = []
+    var chipCounts: [String: Int] = [:]
+    var attention: [String: Bool] = [:]
+    weak var window: NSWindow?
+    private var monitor: Any?
+    private var swallowed = Set<UInt16>()
+
+    var navigable: [String] { agentOrder.filter { (chipCounts[$0] ?? 0) > 0 } }
+    var editing: Bool { window?.firstResponder is NSText }
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .keyUp {
+                // 삼킨 키의 keyUp도 삼킨다 (짝 없는 keyUp을 창이 받으면 경고음이 날 수 있다)
+                let swallow = self.swallowed.remove(event.keyCode) != nil
+                return swallow ? nil : event
+            }
+            let result = self.handle(event)
+            if result == nil { self.swallowed.insert(event.keyCode) }
+            return result
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        swallowed.removeAll()
+        focusedAgent = nil
+    }
+
+    /// 메뉴를 열 때: 기본 카드(먼저 볼 요청)가 있는 에이전트에 포커스
+    func resetFocus() {
+        focusedAgent = navigable.first { attention[$0] == true } ?? navigable.first
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        if window == nil, let candidate = event.window, candidate.className.contains("MenuBarExtra") { window = candidate }
+        guard active, let window, event.window === window else { return event }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        switch event.keyCode {
+        case 53:  // esc
+            DispatchQueue.main.async { MenuHotKey.toggleMenu() }
+            return nil
+        case 48:  // tab, shift-tab
+            let list = navigable
+            guard !list.isEmpty else { return nil }
+            let step = flags.contains(.shift) ? -1 : 1
+            let next = list.firstIndex(of: focusedAgent ?? "").map { ($0 + step + list.count) % list.count } ?? 0
+            let target = list[next]
+            DispatchQueue.main.async {
+                if self.editing { window.makeFirstResponder(nil) }
+                self.focusedAgent = target
+            }
+            return nil
+        case 36, 76:  // return, enter
+            if editing || !flags.isDisjoint(with: [.command, .option, .control, .shift]) { return event }
+            send(.enter)
+            return nil
+        case 51, 117:  // delete, forward delete
+            if editing || !flags.isDisjoint(with: [.command, .option, .control]) { return event }
+            send(.delete)
+            return nil
+        default:
+            break
+        }
+        guard flags.isDisjoint(with: [.option, .control, .shift]), let text = event.charactersIgnoringModifiers,
+              let digit = Int(text), (1...9).contains(digit) else { return event }
+        if editing && !flags.contains(.command) { return event }
+        send(.select(digit - 1))
+        return nil
+    }
+
+    /// 키는 삼키고 동작은 다음 차례에 한다 (모니터 안에서 메뉴 창을 닫거나 화면을 바꾸지 않게)
+    private func send(_ key: Key) {
+        guard let agent = focusedAgent ?? navigable.first else { return }
+        DispatchQueue.main.async {
+            self.focusedAgent = agent
+            self.events.send(Event(agent: agent, key: key))
+        }
+    }
+}
+
+/// 이 뷰가 들어 있는 창을 알려 준다 (키 이벤트가 메뉴 창의 것인지 가리는 데 쓴다)
+/// 창에 붙는 순간(viewDidMoveToWindow) 알린다: 만들 때는 아직 창이 없을 수 있다
+struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    final class Probe: NSView {
+        var found: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found?(window)
+        }
+    }
+
+    func makeNSView(context: NSViewRepresentableContext<WindowReader>) -> Probe {
+        let view = Probe()
+        view.found = found
+        return view
+    }
+    func updateNSView(_ view: Probe, context: NSViewRepresentableContext<WindowReader>) {
+        view.found = found
+        if let window = view.window { found(window) }
+    }
+}
+
 // MARK: - 상태
 
 @MainActor
@@ -778,7 +898,10 @@ struct PendingCard: View {
     var waiting: Int = 1  // 같은 세션에서 기다리는 요청 수 (이것 포함)
     var keepShown: () -> Void = {}  // 핀을 바꿔 아이콘 순서가 바뀌어도 이 카드를 계속 보이게 한다
     var collapse: () -> Void = {}  // 카드만 접는다 (고정한 세션의 ✕)
+    var autoFocus = false  // 키보드 포커스가 이 에이전트에 있으면 답장 입력칸에 바로 포커스
+    var focusTick = 0  // 바뀌면 답장 입력칸에 포커스 (입력칸 밖에서 ↩)
     @State private var reply = ""
+    @FocusState private var replyFocused: Bool
 
     var body: some View {
         let busy = store.busy.contains(item.id)
@@ -846,6 +969,7 @@ struct PendingCard: View {
             } else if item.actions.contains("reply") {
                 HStack {
                     TextField(L("다음 지시", "Next instruction"), text: $reply).textFieldStyle(.roundedBorder).onSubmit(send)
+                        .focused($replyFocused)
                     Button(L("보내기", "Send"), action: send).disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .disabled(busy)
@@ -856,7 +980,12 @@ struct PendingCard: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+        .onAppear { if autoFocus && isReply { DispatchQueue.main.async { replyFocused = true } } }
+        .onChange(of: autoFocus) { focused in replyFocused = focused && isReply }
+        .onChange(of: focusTick) { _ in if isReply { replyFocused = true } }
     }
+
+    private var isReply: Bool { item.can_answer && item.actions.contains("reply") && !item.actions.contains("allow") }
 
     private var answerable: Bool {
         !item.can_answer || ["allow", "deny", "reply"].contains(where: item.actions.contains)
@@ -1055,6 +1184,7 @@ enum ChipEntry: Identifiable {
 struct PendingChip: View {
     let entry: ChipEntry
     let selected: Bool
+    var number: Int? = nil  // 키보드 포커스가 있는 에이전트에서만 번호(1–9)를 붙인다
     let select: () -> Void
 
     var body: some View {
@@ -1087,6 +1217,11 @@ struct PendingChip: View {
                 .overlay(alignment: .topTrailing) {
                     if pinned {
                         Image(systemName: "pin.fill").font(.system(size: 6)).offset(x: 2, y: -2)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let number {
+                        Text("\(number)").font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary).offset(x: 4, y: 3)
                     }
                 }
                 .contentShape(Circle())
@@ -1157,9 +1292,14 @@ struct PinnedCard: View {
 
 /// 에이전트 구역: 이름 옆에 아이콘(고정한 세션 먼저, 그다음 나머지 대기 요청), 아래에 사용량, 그 아래에 고른 것 하나의 카드.
 struct AgentSection: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var nav: KeyboardNav
     let agent: AgentState
     @State private var selectedID: String?
     @State private var hidden = Set<String>()
+    @State private var shownAt = Date()  // 지금 카드가 뜬 시각 (↩ 승인은 0.5초 뒤부터)
+    @State private var focusTick = 0
+    private var keyFocused: Bool { nav.active && nav.focusedAgent == agent.id }
 
     private var entries: [ChipEntry] {
         let byAge = agent.pending.sorted { ($0.created ?? 0) < ($1.created ?? 0) }
@@ -1210,6 +1350,54 @@ struct AgentSection: View {
         if selectedID == entry.id { selectedID = nil }
     }
 
+    /// 아이콘을 눌렀을 때 (키보드 숫자도 같다)
+    private func choose(_ entry: ChipEntry) {
+        // 고정 세션 카드는 다시 누르면 닫는다. 접어 둔 카드는 누르면 다시 펼친다
+        if hidden.remove(entry.contentKey) != nil { selectedID = entry.id }
+        else if case .idle = entry, selectedID == entry.id { selectedID = nil } else { selectedID = entry.id }
+    }
+
+    private func report() {
+        nav.chipCounts[agent.id] = entries.count
+        nav.attention[agent.id] = current?.needsAttention ?? false
+    }
+
+    private func handle(_ key: KeyboardNav.Key) {
+        switch key {
+        case .select(let index):
+            let list = entries
+            guard index < list.count else { NSSound.beep(); return }
+            choose(list[index])
+        case .enter:
+            switch current {
+            case .request(let item, _, _)?:
+                guard item.can_answer, !store.busy.contains(item.id) else { return }
+                if item.actions.contains("allow") {
+                    // 메뉴를 열자마자 습관처럼 누른 ↩로 읽지 않은 명령이 승인되지 않게
+                    guard Date().timeIntervalSince(shownAt) >= 0.5 else { NSSound.beep(); return }
+                    store.respond(item, "allow")
+                } else if item.actions.contains("reply") {
+                    focusTick += 1
+                } else if !item.actions.contains("deny") {
+                    store.respond(item, "click")  // 창에서 답하는 요청: 창 아이콘과 같다
+                }
+            case .expired(let item)?:
+                openApp(item.target_bundle)
+            default:
+                break
+            }
+        case .delete:
+            switch current {
+            case .request(let item, _, _)?:
+                if item.can_answer && item.actions.contains("deny") && !store.busy.contains(item.id) { store.respond(item, "deny") }
+            case .expired(let item)?:
+                if item.pinned, let entry = current { collapse(entry) } else { store.clearExpired(agent: agent.id, session: item.session) }
+            default:
+                break
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -1217,12 +1405,9 @@ struct AgentSection: View {
                 let shown = current?.id
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        ForEach(entries) { entry in
-                            PendingChip(entry: entry, selected: entry.id == shown) {
-                                // 고정 세션 카드는 다시 누르면 닫는다. 접어 둔 카드는 누르면 다시 펼친다
-                                if hidden.remove(entry.contentKey) != nil { selectedID = entry.id }
-                                else if case .idle = entry, selectedID == entry.id { selectedID = nil } else { selectedID = entry.id }
-                            }
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            PendingChip(entry: entry, selected: entry.id == shown,
+                                        number: keyFocused && index < 9 ? index + 1 : nil) { choose(entry) }
                         }
                         ForEach(agent.starting ?? []) { start in
                             Text("…")
@@ -1247,7 +1432,7 @@ struct AgentSection: View {
             case .request(let item, _, let waiting)?:
                 let entry = current!
                 PendingCard(agent: agent.id, item: item, waiting: waiting, keepShown: { selectedID = entry.id },
-                            collapse: { collapse(entry) })
+                            collapse: { collapse(entry) }, autoFocus: keyFocused, focusTick: focusTick)
                     .id(item.id)
             case .expired(let item)?:
                 let entry = current!
@@ -1260,6 +1445,12 @@ struct AgentSection: View {
             }
         }
         .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor.opacity(keyFocused ? 0.6 : 0), lineWidth: 1.5)
+            .padding(.horizontal, -6))
+        .onAppear { shownAt = Date(); report() }
+        .onChange(of: entries.map(\.id)) { _ in report() }
+        .onChange(of: current?.contentKey) { _ in shownAt = Date(); report() }
+        .onReceive(nav.events) { event in if event.agent == agent.id { handle(event.key) } }
     }
 }
 
@@ -1433,6 +1624,9 @@ struct SettingsView: View {
                     }
                 }
                 sizePicker(L("최대 높이", "Maximum height"), "app.max_height", fallback: [480, 620, 800, 1000]) { "\($0) pt" }
+                toggle(L("메뉴 키보드 조작", "Keyboard control in the menu"), "app.keyboard_nav",
+                       L("⇥ 에이전트 이동, 1–9 세션 고르기(입력칸 안에서는 ⌘1–9), ↩ 승인·보내기, ⌫ 취소, esc 닫기.",
+                         "⇥ next agent, 1–9 pick a session (⌘1–9 while typing), ↩ approve or send, ⌫ deny, esc close."))
                 VStack(alignment: .leading, spacing: 1) {
                     HotKeyRow()
                     Text(store.hotKeyFailed
@@ -1649,9 +1843,15 @@ struct ContentHeightKey: PreferenceKey {
 
 struct ContentView: View {
     @EnvironmentObject var store: Store
+    @StateObject private var nav = KeyboardNav()
     @State var showSettings = false
     @State private var contentHeight: CGFloat?
     private var maxHeight: CGFloat { CGFloat(store.intSetting("app.max_height", 620)) }
+
+    private func updateNav() {
+        nav.active = !showSettings && store.settings["app.keyboard_nav"] != .bool(false)
+        if nav.active && nav.focusedAgent == nil { nav.resetFocus() }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1705,6 +1905,11 @@ struct ContentView: View {
                         if index > 0 { Divider() }
                         AgentSection(agent: agent)
                     }
+                    if nav.active && !agents.isEmpty {
+                        Text(L("⇥ 에이전트 · 1–9 세션 · ↩ 승인·보내기 · ⌫ 취소 · esc 닫기",
+                               "⇥ agent · 1–9 session · ↩ approve/send · ⌫ deny · esc close"))
+                            .font(.caption2).foregroundStyle(.tertiary).padding(.vertical, 6)
+                    }
                 }
                 .padding(.horizontal, 12)
                 }
@@ -1719,9 +1924,22 @@ struct ContentView: View {
             .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
         }
         .frame(width: CGFloat(store.intSetting("app.width", 380)))
-        .onChange(of: showSettings) { _ in contentHeight = nil }  // 화면이 바뀌면 다시 잰다
-        .onAppear { store.menuOpened() }
-        .onDisappear { store.menuClosed() }
+        .onChange(of: showSettings) { _ in contentHeight = nil; updateNav() }  // 화면이 바뀌면 다시 잰다
+        .onChange(of: store.settings["app.keyboard_nav"]) { _ in updateNav() }
+        .onChange(of: (store.state?.agents ?? []).map(\.id)) { ids in nav.agentOrder = ids }
+        .environmentObject(nav)
+        .background(WindowReader { nav.window = $0 })
+        .onAppear {
+            store.menuOpened()
+            nav.agentOrder = (store.state?.agents ?? []).map(\.id)
+            updateNav()
+            nav.start()
+            DispatchQueue.main.async { nav.resetFocus() }  // 구역들이 아이콘 수를 알린 뒤
+        }
+        .onDisappear {
+            store.menuClosed()
+            nav.stop()
+        }
     }
 }
 
