@@ -231,13 +231,19 @@ public enum Usage {
         guard UserSettings.load(ctx)["usage.grok_cli"]?.truthy == true else {
             return [row(I18n.t("usage", ctx), note: I18n.t("usage_unavailable", ctx))]
         }
+        // 사용 한도에 걸린 기록이 있으면 맨 위에 (요금제 %와 별개)
+        var rows: [JSON] = []
+        if let hit = Files.readJSON(GrokQuota.limitPath(ctx))?.object {
+            rows.append(row(I18n.t("grok_agent_limit", ctx), value: I18n.t("grok_limit_hit", ctx), asOf: hit["at"] ?? .null,
+                            note: hit["message"]?.string ?? ""))
+        }
         let record = GrokQuota.cached(now: now, ctx)
         if let data = record?["data"]?.object, let used = data["used_percent"]?.double {
-            return [row(I18n.t("usage", ctx), percent: used, resetsAt: epoch(data["resets_at"]), asOf: record?["fetched_at"] ?? .null,
-                        note: data["plan"]?.string ?? "")]
+            return rows + [row(I18n.t("grok_plan_usage", ctx), percent: used, resetsAt: epoch(data["resets_at"]), asOf: record?["fetched_at"] ?? .null,
+                               note: data["plan"]?.string ?? "")]
         }
         let error = record?["error"]?.string ?? ""
-        return [row(I18n.t("usage", ctx), note: I18n.t(error.isEmpty ? "grok_quota_loading" : "grok_quota_" + error.replacingOccurrences(of: "-", with: "_"), ctx))]
+        return rows + [row(I18n.t("usage", ctx), note: I18n.t(error.isEmpty ? "grok_quota_loading" : "grok_quota_" + error.replacingOccurrences(of: "-", with: "_"), ctx))]
     }
 
     /// 설정(usage.kiro_cli)을 켰으면 kiro-cli /usage로 가져온 한도, 아니면(또는 가져오지 못하면) 이번 달 크레딧 합계
@@ -538,4 +544,24 @@ public enum GrokQuota {
     @discardableResult
     public static func refresh(_ ctx: Context) -> JSONObject { CommandQuota.refresh("grok-cli", fetch, ctx) }
     static func cached(now: Double, _ ctx: Context) -> JSONObject? { CommandQuota.cached("grok-cli", fetch, now: now, ctx) }
+
+    // 사용 한도에 걸린 기록 (StopFailure rate_limit). grok usage에는 나오지 않는 한도다
+    static func limitPath(_ ctx: Context) -> String { ctx.stateHome + "/usage/grok-limit.json" }
+
+    /// errorDetails: 'Rate limited: {"message": "You've hit your usage limit: …", "limitHit": {...}}' (1000자에서 잘릴 수 있다)
+    static func limitMessage(_ details: String) -> String {
+        if let regex = try? NSRegularExpression(pattern: #""message"\s*:\s*"((?:[^"\\]|\\.)*)""#),
+           let match = regex.firstMatch(in: details, range: NSRange(details.startIndex..., in: details)),
+           let range = Range(match.range(at: 1), in: details) {
+            return String(details[range]).replacingOccurrences(of: "\\\"", with: "\"")
+        }
+        return details.pyLines.first?.pyStrip ?? ""
+    }
+
+    static func markLimitHit(_ message: String, _ ctx: Context) {
+        try? FileManager.default.createDirectory(atPath: ctx.stateHome + "/usage", withIntermediateDirectories: true)
+        try? Files.atomicWrite(limitPath(ctx), JSON.object(["at": .double(Files.now), "message": .string(message)]).dumps() + "\n")
+    }
+
+    static func clearLimitHit(_ ctx: Context) { Files.remove(limitPath(ctx)) }
 }

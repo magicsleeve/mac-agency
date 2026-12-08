@@ -287,7 +287,8 @@ public struct GrokV2: HookModule {
     public let verified = "2.0.7"
     public let configPath = "~/.grok/hooks/macagency.json"
     public let layout = "grouped"
-    public let events = [("Stop", EventSpec(1800)), ("Notification", EventSpec(10, matcher: "permission_prompt"))]
+    public let events = [("Stop", EventSpec(1800)), ("Notification", EventSpec(10, matcher: "permission_prompt")),
+                         ("StopFailure", EventSpec(10, matcher: "rate_limit"))]
     public let statusEvents = [("SessionStart", EventSpec(10)), ("UserPromptSubmit", EventSpec(10)),
                                ("PostToolUse", EventSpec(10)), ("SessionEnd", EventSpec(10))]
     let label = "Grok"
@@ -324,9 +325,20 @@ public struct GrokV2: HookModule {
                 ("wait", false), ("log", ["hook": .string(name)]),
             ] + common)
         }
+        if event == "StopFailure" {
+            // 사용 한도에 걸려 턴이 끝났다. grok usage(요금제 %)와 별개인 한도라(2.0.7: "You've hit your usage limit")
+            // 메뉴 사용량에 남기고 알린다. 다음에 턴이 정상으로 끝나면 지운다
+            guard Self.field(payload, "error", "error") == "rate_limit" else { return nil }
+            let message = GrokQuota.limitMessage(Self.field(payload, "error_details", "errorDetails"))
+            GrokQuota.markLimitHit(message, ctx)
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("grok_limit_hit", ctx)), Summary.clip(.string(message)), [
+                ("subtitle", .string(I18n.t("grok_limit_hit", ctx))), ("wait", false), ("log", ["hook": .string(name)]),
+            ] + common)
+        }
         if event == "Stop" {
             let reason = text(payload, "reason")
             guard reason.isEmpty || reason == "end_turn" else { return nil }  // 세션 종료 때의 Stop
+            GrokQuota.clearLimitHit(ctx)  // 턴이 정상으로 끝났으면 한도에 걸린 상태가 아니다
             var message = Self.field(payload, "last_assistant_message", "lastAssistantMessage")
             if message.isEmpty { message = I18n.t("finished", ctx) }
             return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [

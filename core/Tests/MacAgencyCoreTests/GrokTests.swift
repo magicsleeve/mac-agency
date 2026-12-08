@@ -79,13 +79,32 @@ import Testing
         #expect(Usage.grok(now: now, box.ctx).first?["note"] == "grok 로그인이 필요해요")
     }
 
+    /// 사용 한도(StopFailure rate_limit): 알리고 메뉴 사용량 맨 위에 남긴다. 다음 정상 완료에서 지운다
+    @Test func rateLimitIsShownUntilNextTurn() throws {
+        let box = Sandbox()
+        let details = #"Rate limited: {\n  "message": "You've hit your usage limit: Get Cursor Pro for more Agent usage.",\n  "limitHit": {"title": "x"}}"#
+        let failure: JSONObject = ["hook_event_name": "StopFailure", "session_id": "g-1", "cwd": "/tmp/demo",
+                                   "error": "rate_limit", "errorDetails": .string(details), "error_details": .string(details)]
+        let request = try ProtocolV1.decode(try #require(try grok.toRequest("StopFailure", failure, box.ctx)))
+        #expect(!request.wait && request.body == "You've hit your usage limit: Get Cursor Pro for more Agent usage.")
+        let now = Files.now
+        box.write("home/usage/grok-cli.json", ["data": ["used_percent": 60.0, "plan": "Free"], "fetched_at": .double(now)])
+        let rows = Usage.grok(now: now, box.ctx)
+        #expect(rows.count == 2 && rows[0]["value"] == "사용 한도에 도달했어요" && rows[1]["percent"]?.double == 60)
+        var other = failure
+        other["error"] = "server_error"
+        #expect(try grok.toRequest("StopFailure", other, box.ctx) == nil)
+        _ = try grok.toRequest("Stop", ["session_id": "g-1", "cwd": "/tmp/demo", "reason": "end_turn"], box.ctx)
+        #expect(Usage.grok(now: now, box.ctx).count == 1)
+    }
+
     @Test func installerWritesOwnHookFileAndRemovesIt() throws {
         let t = InstallBox(versions: ["grok": "grok 2.0.7 (11c359439e88, public 1.0.98) [unified]"])
         let first = try t.installer.installAgent("grok", dryRun: false, replaceClaudebar: false)
         #expect(first["status"]?.string == "written" && first["hook"]?.string == "grok/v2")
         let data = t.read(".grok/hooks/macagency.json")
         let hooks = data["hooks"]?.object ?? [:]
-        #expect(Set(hooks.keys) == ["Stop", "Notification", "SessionStart", "UserPromptSubmit", "PostToolUse", "SessionEnd"])
+        #expect(Set(hooks.keys) == ["Stop", "Notification", "StopFailure", "SessionStart", "UserPromptSubmit", "PostToolUse", "SessionEnd"])
         #expect(hooks["Notification"]?.array?.first?["matcher"] == "permission_prompt")
         let stop = try #require(hooks["Stop"]?.array?.first?["hooks"]?.array?.first)
         #expect(stop["timeout"] == 1800 && stop["command"]?.string?.hasSuffix("macagency-hook --hook grok/v2 --event Stop") == true)
