@@ -38,7 +38,7 @@ public enum Engine {
     /// 훅이 끝났지만 세션은 아직 기다리는 요청: 시간 초과, 또는 터미널로 넘김(handoff)
     static func expiredReason(_ request: Request, _ result: HookResult) -> String? {
         if result.outcome == "timeout" { return "timeout" }
-        if request.handoff && ["target-focused", "returned-to-app"].contains(result.reason) { return "handoff" }
+        if request.handoff && ["target-focused", "returned-to-app", "typed-in-app"].contains(result.reason) { return "handoff" }
         return nil
     }
 
@@ -62,6 +62,8 @@ public enum Engine {
     static func check(_ pending: PendingRequest, _ watcher: inout Watcher?) -> HookResult? {
         if let response = pending.takeResponse() {
             if response.action == "dismiss" { return HookResult("dismissed", source: "menu") }  // 메뉴의 ✕
+            // 대상 앱에서 키 입력: 사용자가 에이전트 자체 프롬프트에서 답하는 중
+            if response.action == "typed" { return HookResult("cancelled", source: "keyboard", reason: "typed-in-app") }
             return HookResult(response.action, text: response.text, source: "menu")
         }
         if var active = watcher {

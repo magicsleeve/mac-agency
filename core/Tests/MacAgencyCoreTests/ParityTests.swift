@@ -89,6 +89,20 @@ extension JSONObject {
     #expect(!sameCommand(nil, "ls"))
 }
 
+/// Claude 데스크톱 앱 세션의 승인 요청: 앱이 직접 알리므로 app_notifies를 붙인다 (완료는 그대로)
+@Test func claudeDesktopPermissionIsMarkedAppNotifies() throws {
+    let payload: JSONObject = ["session_id": "s1", "cwd": "/tmp/demo", "tool_name": "Bash", "tool_input": ["command": "ls"]]
+    let terminal = Sandbox().ctx
+    #expect(try ClaudeV2_1().toRequest("PermissionRequest", payload, terminal)?["app_notifies"] == nil)
+    for env in [["CLAUDE_CODE_ENTRYPOINT": "claude-desktop"], ["__CFBundleIdentifier": "com.anthropic.claudefordesktop"]] {
+        let desktop = Sandbox(env).ctx
+        let wire = try #require(try ClaudeV2_1().toRequest("PermissionRequest", payload, desktop))
+        #expect(wire["app_notifies"] == true)
+        #expect(try ProtocolV1.decode(wire).appNotifies)
+        #expect(try ClaudeV2_1().toRequest("Stop", ["session_id": "s1"], desktop)?["app_notifies"] == nil)
+    }
+}
+
 /// 서브에이전트의 승인 요청은 훅이 끝나야 터미널 프롬프트가 뜬다: 보고 있으면 바로 넘기고, 돌아오면 거둔다
 @Test func subagentPermissionDoesNotHoldTerminalPrompt() throws {
     let ctx = Sandbox().ctx

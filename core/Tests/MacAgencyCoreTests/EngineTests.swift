@@ -67,6 +67,35 @@ import Testing
         #expect(box.notifierArgs.isEmpty)
     }
 
+    /// 에이전트 앱이 직접 알리는 요청: 배너 없이 대기열에만 올리고 메뉴 응답으로 끝난다. 설정을 켜면 배너를 띄운다
+    @Test func appNotifiedPermissionSkipsBanner() throws {
+        let box = Sandbox(output: "allow", delay: "10")
+        var quiet = request(focus: "defer", cancelOnFocus: false)
+        quiet.appNotifies = true
+        box.answerFromMenu("allow")
+        #expect(Engine.ask(quiet, box.ctx) == HookResult("allow", source: "menu"))
+        #expect(box.notifierArgs.isEmpty)
+
+        let loud = Sandbox(output: "deny")
+        try UserSettings.set("permission.banner_in_agent_app", "true", loud.ctx)
+        #expect(Engine.ask(quiet, loud.ctx) == HookResult("deny", source: "notification"))
+        #expect(!loud.notifierArgs.isEmpty)
+    }
+
+    /// 대상 앱에서 키 입력(메뉴 막대 앱이 감지): 그 앱을 기다리는 요청만, 막 올라온 건 빼고 결정 없이 끝낸다
+    @Test func typingInTargetAppEndsRequest() throws {
+        let box = Sandbox()
+        var waiting = request()
+        waiting.targetBundle = Sandbox.terminal
+        let pending = try PendingRequest(waiting, box.ctx)
+        defer { pending.close() }
+        #expect(Pending.typedIn(Sandbox.terminal, box.ctx).isEmpty)  // 막 올라온 요청은 건너뛴다
+        #expect(Pending.typedIn("com.other.app", minAge: 0, box.ctx).isEmpty)  // 다른 앱
+        #expect(Pending.typedIn(Sandbox.terminal, minAge: 0, box.ctx) == [pending.requestID])
+        var watcher: Watcher? = nil
+        #expect(Engine.check(pending, &watcher) == HookResult("cancelled", source: "keyboard", reason: "typed-in-app"))
+    }
+
     @Test func notifyOnlyDoesNotWait() {
         let box = Sandbox(output: "allow", delay: "5")
         let started = Date()
@@ -109,6 +138,27 @@ import Testing
 }
 
 /// 터미널에 있어서 에이전트 자체 프롬프트로 넘긴 요청은 메뉴에 "터미널에서 답하세요" 카드로 남는다
+/// Codex 앱(ChatGPT.app) 안의 codex: 환경 변수에 앱 정보가 없어 조상 중 가장 바깥 .app을 대상 앱으로 본다
+@Test func desktopAppAgentTargetsOutermostApp() throws {
+    let box = Sandbox()
+    func bundle(_ path: String, _ id: String) throws {
+        let contents = box.base + "/" + path + "/Contents"
+        try FileManager.default.createDirectory(atPath: contents + "/MacOS", withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleExecutable": "main"]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: contents + "/Info.plist"))
+    }
+    try bundle("Outer.app", "com.test.outer")
+    try bundle("Outer.app/Contents/Helpers/Helper.app", "com.test.outer.helper")
+    try bundle("Outer.app/Contents/Resources/cli/CLI.app", "com.test.outer.cli")
+    let agent = box.base + "/Outer.app/Contents/Resources/cli/CLI.app/Contents/MacOS/agent"
+    let helper = box.base + "/Outer.app/Contents/Helpers/Helper.app/Contents/MacOS/Helper"
+    let outer = box.base + "/Outer.app/Contents/MacOS/Outer"
+    #expect(Processes.outermostAppBundle(["/bin/zsh", agent, helper, outer]) == "com.test.outer")
+    #expect(Processes.outermostAppBundle(["/bin/zsh", agent]) == "com.test.outer")  // 경로상 가장 바깥 .app
+    #expect(Processes.outermostAppBundle(["/bin/zsh", "/usr/bin/login"]) == nil)
+}
+
 @Test func handoffIsShownUntilSessionMovesOn() {
     let box = Sandbox(frontmost: Sandbox.terminal)
     var asked = request(agent: "claude")

@@ -42,6 +42,9 @@ public struct Request {
     /// 사용자가 대상 앱(터미널)에 있어서 훅을 끝내면, 요청은 에이전트 자체 프롬프트로 넘어간다.
     /// 메뉴에는 입력을 막은 카드로 남겨 "터미널에서 답하세요"를 보여 준다 (Claude 서브에이전트)
     public var handoff = false
+    /// 에이전트가 자기 앱(예: Claude 데스크톱 앱) 안에서 돌아 그 앱이 같은 요청을 직접 알린다.
+    /// 설정(permission.banner_in_agent_app)을 켜지 않았으면 배너 없이 메뉴 막대 대기열에만 올린다
+    public var appNotifies = false
     /// false: 알림만 띄우고 기다리지 않는다 (응답을 돌려줄 수 없는 에이전트)
     public var wait = true
     /// 알림을 띄우기 전 유예 시간(초). 자동 승인 분류기 등이 먼저 처리할 기회를 준다
@@ -66,7 +69,7 @@ public struct Request {
 public struct HookResult: Equatable {
     public var outcome: String
     public var text = ""
-    /// notification | menu | watch | focus | engine
+    /// notification | menu | watch | focus | keyboard | engine
     public var source = ""
     public var reason = ""
 

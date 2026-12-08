@@ -17,7 +17,39 @@ public enum Processes {
         let terminal = (ctx.environment["TERM_PROGRAM"] ?? "").lowercased()
         for (name, bundle) in terminalBundles where terminal == name || terminal.hasPrefix(name) { return bundle }
         if let vscode = ctx.environment["VSCODE_IPC_HOOK_CLI"], !vscode.isEmpty { return "com.microsoft.VSCode" }
+        if ctx.frontmostOverride != nil { return nil }  // 테스트: 실제 프로세스를 뒤지지 않는다
+        return outermostAppBundle(ancestorPaths())
+    }
+
+    /// 데스크톱 앱 안의 에이전트는 환경 변수로 앱을 알 수 없다. 예: Codex 앱(ChatGPT.app)의
+    /// ChatGPT.app ─ Codex (Aperitif).app ─ CodexCLI.app/.../codex 에는 __CFBundleIdentifier·TERM_PROGRAM이 없고,
+    /// 맨 앞 앱으로 보이는 것은 가장 바깥 ChatGPT.app(com.openai.codex)이다.
+    /// 조상 프로세스(가까운 것부터)의 실행 파일 경로 중 가장 바깥 조상의, 경로상 가장 바깥 .app 번들 id
+    static func outermostAppBundle(_ paths: [String]) -> String? {
+        for path in paths.reversed() {
+            guard let range = path.range(of: ".app/") else { continue }
+            let app = String(path[..<range.lowerBound]) + ".app"
+            if let id = Bundle(path: app)?.bundleIdentifier, !id.isEmpty { return id }
+        }
         return nil
+    }
+
+    /// 이 프로세스의 조상(부모부터, launchd 제외) 실행 파일 경로
+    static func ancestorPaths() -> [String] {
+        var paths: [String] = []
+        var pid = getppid()
+        for _ in 0..<16 {
+            guard pid > 1, let (parent, _) = info(pid) else { break }
+            if let path = executablePath(pid) { paths.append(path) }
+            pid = parent
+        }
+        return paths
+    }
+
+    static func executablePath(_ pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        return length > 0 ? String(cString: buffer) : nil
     }
 
     /// 에이전트와 훅·MCP 서버 사이에 끼는 프로세스: 셸, env, python 실행기. 이것들을 건너뛴 첫 조상이 에이전트다

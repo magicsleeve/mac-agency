@@ -5,9 +5,9 @@ import Foundation
 public enum Pending {
     public static let schema = 1
     public static let version = "0.0.2"  // 대기 항목의 "macagency"
-    static let responses = ["allow", "always", "deny", "click", "reply", "dismiss"]
-    /// 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기
-    static let alwaysAllowed = ["click", "dismiss"]
+    static let responses = ["allow", "always", "deny", "click", "reply", "dismiss", "typed"]
+    /// 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기, 대상 앱에서 키 입력
+    static let alwaysAllowed = ["click", "dismiss", "typed"]
 
     static func validID(_ id: String) -> Bool {
         !id.isEmpty && id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "_" || $0 == "-" }
@@ -71,6 +71,20 @@ public enum Pending {
         var response: JSONObject = ["schema": .int(schema), "action": .string(action)]
         if action == "reply" { response["text"] = .string(text) }
         try Files.atomicWrite(path, JSON.object(response).dumps() + "\n")
+    }
+
+    /// 대상 앱(맨 앞 앱)에서 키 입력이 있었다(메뉴 막대 앱이 감지, 설정 keyboard.dismiss_on_typing).
+    /// 그 앱을 대상으로 기다리는 요청을 결정 없이 끝내, 사용자가 에이전트 자체 프롬프트에서 답하게 한다.
+    /// 막 올라온 요청(minAge초 안)은 요청 직전에 치던 입력일 수 있어 건너뛴다. 끝낸 요청 id를 돌려준다
+    @discardableResult
+    public static func typedIn(_ bundle: String, minAge: Double = 1.0, _ ctx: Context) -> [String] {
+        guard !bundle.isEmpty else { return [] }
+        var ended: [String] = []
+        for entry in load(ctx) where entry["target_bundle"]?.string == bundle {
+            guard let id = entry["id"]?.string, Files.now - (entry["created"]?.double ?? 0) >= minAge else { continue }
+            if (try? writeResponse(id, "typed", ctx)) != nil { ended.append(id) }
+        }
+        return ended
     }
 
     /// 메뉴에서 응답한다. click이면 대상 앱을 앞으로 가져온다

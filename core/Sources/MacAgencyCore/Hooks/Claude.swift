@@ -21,6 +21,13 @@ public struct ClaudeV2_1: HookModule {
                                           "WebFetch", "WebSearch"]
     static let tailBytes = 256 * 1024
 
+    /// Claude 데스크톱 앱 안의 세션: 앱이 승인 요청 알림을 직접 띄운다.
+    /// 훅 환경에 CLAUDE_CODE_ENTRYPOINT=claude-desktop, __CFBundleIdentifier=com.anthropic.claudefordesktop이 있다
+    static func inDesktopApp(_ ctx: Context) -> Bool {
+        ctx.environment["CLAUDE_CODE_ENTRYPOINT"] == "claude-desktop"
+            || ctx.environment["__CFBundleIdentifier"] == "com.anthropic.claudefordesktop"
+    }
+
     public init() {}
 
     public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
@@ -136,6 +143,8 @@ public struct ClaudeV2_1: HookModule {
                 ("detail", .string(Summary.toolDetail(tool, .object(inp)))),
                 // 메인 에이전트: 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
                 ("focus", subagent ? "skip" : "defer"), ("cancel_on_focus", .bool(subagent)), ("handoff", subagent ? true : nil),
+                // Claude 데스크톱 앱이 같은 요청을 알리므로 배너를 띄우지 않는다(설정으로 켤 수 있다)
+                ("app_notifies", Self.inDesktopApp(ctx) ? true : nil),
                 // auto 모드: 분류기가 먼저 허용하면 알림을 띄우지 않는다
                 ("grace", payload["permission_mode"]?.string == "auto" ? 2.0 : 0.0),
                 ("timeout", .double(waitSeconds(event))),

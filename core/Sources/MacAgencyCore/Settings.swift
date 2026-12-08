@@ -23,11 +23,13 @@ public enum UserSettings {
             "app.max_height": 620,
             "permission.timeout_minutes": 30,
             "permission.banner": true,
+            "permission.banner_in_agent_app": false,
             "stop.timeout_minutes": 30,
             "stop.banner": true,
             "stop.dismiss_on_return": true,
             "stop.queue_when_focused": false,
             "focus.return_delay_seconds": 2.0,
+            "keyboard.dismiss_on_typing": false,
             "usage.copilot_github": true,
         ]
         for agent in Hooks.agents { values["agents.\(agent).enabled"] = true }
@@ -128,6 +130,10 @@ public enum UserSettings {
         let prefix = request.kind + "."
         request.timeout = min(request.timeout, Double((values[prefix + "timeout_minutes"]?.int ?? 30) * 60))
         request.banner = values[prefix + "banner"]?.bool ?? true
+        // 에이전트 앱이 직접 알리는 요청: 알림이 두 번 뜨지 않게 배너를 끈다 (대기열·감시는 그대로)
+        if request.kind == "permission" && request.appNotifies && values["permission.banner_in_agent_app"]?.bool != true {
+            request.banner = false
+        }
         if request.kind == "stop" {
             request.cancelOnFocus = values["stop.dismiss_on_return"]?.bool ?? true
             if values["stop.queue_when_focused"]?.bool == true && request.focus == "skip" { request.focus = "defer" }

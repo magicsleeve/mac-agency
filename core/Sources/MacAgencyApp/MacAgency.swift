@@ -330,6 +330,69 @@ final class DirectoryWatcher {
     deinit { source?.cancel() }
 }
 
+/// 설정 keyboard.dismiss_on_typing: 기다리는 요청의 대상 앱(세션을 연 터미널 등)에서 키를 누르면 그 요청을 끝낸다
+/// (훅이 결정 없이 끝나 사용자가 에이전트 자체 프롬프트에서 답한다. Pending.typedIn).
+/// 입력 모니터링 권한이 필요하다. 어떤 키인지는 읽지 않고 눌렸다는 사실과 맨 앞 앱만 본다. 대기 요청이 있을 때만 켠다.
+/// 메인 스레드에서만 쓴다.
+final class KeyboardWatcher {
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var busy = false
+
+    static var granted: Bool { CGPreflightListenEventAccess() }
+    /// 시스템 권한 창. 앱마다 한 번만 뜨고, 그 뒤로는 시스템 설정에서 켜야 한다
+    static func request() { _ = CGRequestListenEventAccess() }
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func update(active: Bool) {
+        if active && Self.granted { start() } else { stop() }
+    }
+
+    private func start() {
+        guard tap == nil else { return }
+        let callback: CGEventTapCallBack = { _, type, event, info in
+            if let info { Unmanaged<KeyboardWatcher>.fromOpaque(info).takeUnretainedValue().handle(type) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                           eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+                                           callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
+        let runLoopSource = CFMachPortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        tap = port
+        source = runLoopSource
+    }
+
+    private func stop() {
+        guard let port = tap else { return }
+        CGEvent.tapEnable(tap: port, enable: false)
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        CFMachPortInvalidate(port)
+        tap = nil
+        source = nil
+    }
+
+    private func handle(_ type: CGEventType) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return
+        }
+        guard type == .keyDown, !busy, let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return }
+        busy = true
+        DispatchQueue.global().async {
+            Pending.typedIn(bundle, coreContext)
+            DispatchQueue.main.async { self.busy = false }
+        }
+    }
+
+    deinit { stop() }
+}
+
 // MARK: - 상태
 
 @MainActor
@@ -339,6 +402,7 @@ final class Store: ObservableObject {
     @Published var busy: Set<String> = []
     @Published var settings: [String: SettingValue] = [:]
     private var watchers: [DirectoryWatcher] = []
+    private let keyboard = KeyboardWatcher()
     private var timer: Timer?
     private var scheduled = false
 
@@ -387,6 +451,7 @@ final class Store: ObservableObject {
             state = decoded
             if let loaded = state?.settings, loaded.schema == supportedSettingsSchema { settings = loaded.values }
             error = nil
+            keyboard.update(active: settings["keyboard.dismiss_on_typing"] == .bool(true) && pendingCount > 0)
         } catch {
             self.error = L("상태 형식 오류: ", "State format error: ") + error.localizedDescription
         }
@@ -466,6 +531,8 @@ final class Store: ObservableObject {
 
     func setSetting(_ key: String, _ value: SettingValue) {
         settings[key] = value  // 바로 화면에 반영하고, 저장 결과는 새로고침으로 맞춘다
+        // 키 입력 감지를 켤 때 입력 모니터링 권한을 요청한다 (설치 때가 아니라)
+        if key == "keyboard.dismiss_on_typing" && value == .bool(true) && !KeyboardWatcher.granted { KeyboardWatcher.request() }
         Task {
             let text = value.arg
             let ok = await core { try UserSettings.set(key, text, coreContext) }
@@ -1271,6 +1338,9 @@ struct SettingsView: View {
                 timeout("permission.timeout_minutes")
                 toggle(L("알림 배너 띄우기", "Show notification banner"), "permission.banner",
                        L("끄면 메뉴 막대 대기열에만 올라와요.", "When off, requests only appear in the menu bar list."))
+                toggle(L("Claude 앱 세션도 알림 배너 띄우기", "Also show banners for Claude app sessions"), "permission.banner_in_agent_app",
+                       L("Claude 데스크톱 앱이 같은 요청을 직접 알려요. 끄면 메뉴 막대 대기열에만 올라와요.",
+                         "The Claude desktop app already notifies for these. When off, they only appear in the menu bar list."))
 
                 header(L("작업 완료", "Task complete"))
                 timeout("stop.timeout_minutes")
@@ -1281,6 +1351,20 @@ struct SettingsView: View {
                 toggle(L("터미널을 보고 있을 때도 메뉴에 올리기", "Queue even while viewing the terminal"), "stop.queue_when_focused",
                        L("켜면 보고 있는 동안엔 메뉴에만 올리고, 다른 앱으로 가면 알림을 띄워요.",
                          "When on, it goes to the menu while you're in the terminal and notifies once you switch apps."))
+
+                header(L("키 입력", "Typing"))
+                toggle(L("터미널에서 키를 누르면 거두기", "Dismiss when typing in the terminal"), "keyboard.dismiss_on_typing",
+                       L("승인 요청·작업 완료를 기다리는 동안 그 세션의 터미널에서 키를 누르면 메뉴·알림에서 거두고 터미널에서 답하게 해요. 입력 모니터링 권한이 필요해요(어떤 키인지는 읽지 않아요). 같은 터미널 앱의 다른 창에서 눌러도 거둬요.",
+                         "While a request waits, pressing a key in that session's terminal removes it from the menu and notifications so you answer in the terminal. Needs Input Monitoring permission (which keys are pressed is not read). Typing in another window of the same terminal app also dismisses it."))
+                if store.settings["keyboard.dismiss_on_typing"] == .bool(true) && !KeyboardWatcher.granted {
+                    HStack {
+                        Text(L("입력 모니터링 권한이 없어요", "Input Monitoring is not allowed"))
+                            .font(.caption).foregroundStyle(.orange)
+                        Spacer()
+                        Button(L("시스템 설정 열기", "Open System Settings")) { KeyboardWatcher.openSettings() }
+                            .controlSize(.small)
+                    }
+                }
 
                 header(L("사용량", "Usage"))
                 toggle(L("Copilot 한도를 GitHub에서 가져오기", "Fetch Copilot limits from GitHub"), "usage.copilot_github",
