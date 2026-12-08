@@ -188,10 +188,12 @@ public struct Installer {
     func mcpCLI(_ agent: String, _ binary: String, _ action: String) -> [String] {
         if agent == "kiro" {  // kiro-cli mcp: --name·--command·--args 옵션, get 대신 list(출력에 명령 경로)
             switch action {
-            case "add": return [binary, "mcp", "add", "--name", Installer.mcpName, "--scope", "global", "--command", cliPath,
+            // 범위를 주지 않으면 전역 ~/.kiro/settings/mcp.json(목록의 default)에 쓴다. --scope global은 3.9.0에서도
+            // 같은 파일에 썼지만 `mcp list global`에는 보이지 않았다(2026-12-08)
+            case "add": return [binary, "mcp", "add", "--name", Installer.mcpName, "--command", cliPath,
                                 "--args", #"["mcp", "--agent", "kiro"]"#]
-            case "remove": return [binary, "mcp", "remove", "--name", Installer.mcpName, "--scope", "global"]
-            default: return [binary, "mcp", "list", "global"]
+            case "remove": return [binary, "mcp", "remove", "--name", Installer.mcpName]
+            default: return [binary, "mcp", "list"]
             }
         }
         let scope = agent == "claude" ? ["--scope", "user"] : []

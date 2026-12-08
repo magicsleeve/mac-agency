@@ -184,7 +184,9 @@ public struct CopilotV1_0: HookModule {
 /// PermissionRequest(3.4+)는 정책상 승인이 필요한 호출에만 실행되고, Kiro 자체 승인 프롬프트는 훅이 끝난 뒤에 뜬다
 /// (2026-12-08, 3.8.1 실측: 훅 종료 0.02초 뒤 프롬프트). 그래서 터미널을 보고 있으면 바로 넘기고(skip),
 /// 알림 중 돌아오면 거두고 넘긴다(handoff). 결정 형식은 문서 기준: hookSpecificOutput.decision.behavior allow|deny.
-/// Stop 입력에는 마지막 메시지가 없고(session_id·cwd·running_jobs), 답장으로 이어가는 형식은 확인되지 않아 알림만 띄운다.
+/// Stop 입력에는 마지막 메시지가 없다(session_id·cwd·running_jobs). Kiro가 훅보다 먼저 남기는
+/// ~/.kiro/sessions/<작업공간>/<session_id>/messages.jsonl의 마지막 assistant 기록에서 읽는다.
+/// 답장은 {"decision":"block","reason":…}로 넘긴다(문서엔 SubagentStop만 있어 실측으로 확인 중).
 public struct KiroV3: HookModule {
     public let agent = "kiro"
     public let name = "kiro/v3"
@@ -193,10 +195,11 @@ public struct KiroV3: HookModule {
     public let verified = "3.8.1"
     public let configPath = "~/.kiro/hooks/macagency.json"
     public let layout = "kiro"
-    public let events = [("PermissionRequest", EventSpec(1800, matcher: "*")), ("Stop", EventSpec(30))]
+    public let events = [("PermissionRequest", EventSpec(1800, matcher: "*")), ("Stop", EventSpec(1800))]
     public let statusEvents = [("SessionStart", EventSpec(10)), ("UserPromptSubmit", EventSpec(10)),
                                ("PostToolUse", EventSpec(10, matcher: "*")), ("SessionEnd", EventSpec(10))]
     let label = "Kiro"
+    static let tailBytes = 256 * 1024
 
     public init() {}
 
@@ -204,6 +207,28 @@ public struct KiroV3: HookModule {
         guard let session = payload["session_id"]?.string, !session.isEmpty else { return nil }
         if event == "SessionStart" { return (session, "started") }
         return (session, event == "SessionEnd" ? "ended" : "working")
+    }
+
+    /// 세션 기록 파일. 작업 공간 폴더 이름(해시)을 몰라 sessions 아래 폴더마다 찾는다
+    static func messagesPath(_ session: String, _ ctx: Context) -> String? {
+        guard !session.isEmpty, !session.contains("/"), !session.hasPrefix(".") else { return nil }
+        let root = ctx.home + "/.kiro/sessions"
+        for folder in listDirectory(root) {
+            let path = root + "/" + folder + "/" + session + "/messages.jsonl"
+            if Files.exists(path) { return path }
+        }
+        return nil
+    }
+
+    /// 마지막 assistant 기록의 내용: {"payload": {"type": "assistant", "content": "…", "operationType": "Say"}}
+    static func lastMessage(_ path: String?) -> String {
+        guard let path, let lines = Files.tailLines(path, maxBytes: tailBytes) else { return "" }
+        for line in lines.reversed() where line.contains("\"assistant\"") {
+            guard let payload = (try? JSON.parse(line))?["payload"]?.object, payload["type"]?.string == "assistant",
+                  let content = payload["content"]?.string, !content.pyStrip.isEmpty else { continue }
+            return content
+        }
+        return ""
     }
 
     public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
@@ -224,8 +249,12 @@ public struct KiroV3: HookModule {
             ] + common)
         }
         if event == "Stop" {
-            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), I18n.t("finished", ctx), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("wait", false), ("log", ["hook": .string(name)]),
+            var message = Self.lastMessage(Self.messagesPath(text(payload, "session_id"), ctx))
+            if message.isEmpty { message = I18n.t("finished", ctx) }
+            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
+                ("detail", .string(Summary.fullText(message))), ("cancel_on_focus", true),
+                ("timeout", .double(timeout(event) - 60)), ("log", ["hook": .string(name)]),
             ] + common)
         }
         return nil
@@ -233,6 +262,8 @@ public struct KiroV3: HookModule {
 
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
         let outcome = result["outcome"]?.string ?? ""
+        let reply = (result["text"]?.string ?? "").pyStrip
+        if event == "Stop" && outcome == "reply" && !reply.isEmpty { return ["decision": "block", "reason": .string(reply)] }
         guard event == "PermissionRequest", outcome == "allow" || outcome == "deny" else { return nil }
         var decision: JSONObject = ["behavior": .string(outcome)]
         if outcome == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
