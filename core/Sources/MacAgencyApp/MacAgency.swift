@@ -169,7 +169,17 @@ struct PinState: Decodable, Identifiable {
     let target_bundle: String?
     let status: String
     let pending_id: String?
+    let progress: ProgressState?  // 에이전트가 update_progress로 알린 진행 상황 (나중에 추가된 필드)
     var id: String { "pin:" + session }
+}
+
+/// state: running | done | stopped (완료 표시 없이 작업이 끝났거나 새 지시를 받음)
+struct ProgressState: Decodable {
+    let task: String
+    let step: Int?
+    let total_steps: Int?
+    let state: String
+    let at: Double?
 }
 
 // MARK: - 실행 도우미
@@ -813,12 +823,13 @@ func barColor(_ percent: Double) -> Color {
 /// 사용률 막대. 메뉴 창이 비활성일 때도 색이 빠지지 않게 직접 그린다
 struct UsageBar: View {
     let percent: Double
+    var color: Color?  // 없으면 사용률에 따라 (진행 막대는 상태 색)
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.12))
-                Capsule().fill(barColor(percent))
+                Capsule().fill(color ?? barColor(percent))
                     .frame(width: geometry.size.width * CGFloat(min(max(percent, 0), 100) / 100))
             }
         }
@@ -1169,8 +1180,14 @@ enum ChipEntry: Identifiable {
         switch self {
         case .request(let item, _, _): return "request:" + item.id
         case .expired(let item): return "expired:\(item.session):\(item.at)"
-        case .idle(let pin): return pin.id
+        case .idle(let pin): return pin.id + (pin.progress?.at.map { ":progress:\($0)" } ?? "")  // 새 진행 보고면 다시 보인다
         }
+    }
+
+    /// 진행 상황을 알린 고정 세션: 다른 요청이 없으면 기본으로 그 카드를 보여 준다
+    var hasProgress: Bool {
+        if case .idle(let pin) = self { return pin.progress != nil }
+        return false
     }
 
     var needsAttention: Bool {
@@ -1278,15 +1295,59 @@ struct PinnedCard: View {
                 }
                 .buttonStyle(.borderless).help(L("카드 닫기 (고정은 유지)", "Close card (stays pinned)"))
             }
+            if let progress = pin.progress { ProgressBlock(progress: progress) }
+            // 진행 상황이 있으면 "진행 중이에요"는 겹치므로 기다리는 상태(stop·permission)만 보인다
+            if pin.progress == nil || pin.status == "stop" || pin.status == "permission" {
             Text(pin.status == "stop"
                  ? L("작업을 마치고 다음 지시를 기다려요. 창으로 이동해서 입력하세요.", "Finished and waiting for your next message. Open the window to type it.")
                  : pin.status == "permission"
                  ? L("터미널에서 승인을 기다려요.", "Waiting for approval in the terminal.")
                  : L("진행 중이에요.", "Working."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+/// 고정한 세션 카드의 진행 상황: 상태 · 단계, (총 단계가 있으면) 막대, 작업 내용
+struct ProgressBlock: View {
+    let progress: ProgressState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(label).font(.caption.bold()).foregroundStyle(color)
+                if let step = progress.step {
+                    Text(progress.total_steps.map { "\(step)/\($0)" } ?? L("\(step)단계", "step \(step)"))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let when = ago(progress.at) { Text(when).font(.caption2).foregroundStyle(.tertiary) }
+            }
+            if let total = progress.total_steps, total > 0 {
+                let step = progress.state == "done" ? total : min(progress.step ?? 0, total)
+                UsageBar(percent: Double(step) * 100 / Double(total), color: color)  // 창이 비활성이어도 색이 남는다
+            }
+            Text(progress.task).font(.caption).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+    }
+
+    private var label: String {
+        switch progress.state {
+        case "done": return L("완료", "Done")
+        case "stopped": return L("멈춤", "Stopped")
+        default: return L("진행 중", "In progress")
+        }
+    }
+
+    private var color: Color {
+        switch progress.state {
+        case "done": return .green
+        case "stopped": return .orange
+        default: return .blue
+        }
     }
 }
 
@@ -1342,7 +1403,7 @@ struct AgentSection: View {
     private var current: ChipEntry? {
         let all = entries.filter { !hidden.contains($0.contentKey) }
         if let chosen = all.first(where: { $0.id == selectedID }) { return chosen }
-        return all.first { $0.needsAttention }
+        return all.first { $0.needsAttention } ?? all.first { $0.hasProgress }
     }
 
     private func collapse(_ entry: ChipEntry) {
@@ -1441,7 +1502,9 @@ struct AgentSection: View {
                 ExpiredCard(agent: agent.id, item: item, collapse: { collapse(entry) })
                     .id(entry.contentKey)  // 바뀌면 입력 중이던 답장·펼침 상태를 비운다
             case .idle(let pin)?:
-                PinnedCard(agent: agent.id, pin: pin, close: { selectedID = nil })
+                let entry = current!
+                // 진행 상황 카드는 기본으로 다시 뜨므로 ✕는 접어 둔다 (새 보고가 오면 다시 보인다)
+                PinnedCard(agent: agent.id, pin: pin, close: { if entry.hasProgress { collapse(entry) } else { selectedID = nil } })
             case nil:
                 EmptyView()
             }

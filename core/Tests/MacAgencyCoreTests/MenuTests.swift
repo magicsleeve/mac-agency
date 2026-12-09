@@ -183,7 +183,7 @@ import Testing
         ], box.ctx)
         #expect(replies.map { $0["id"] } == [1, 2, 3, 4])  // 알림에는 답하지 않는다
         #expect(replies[0]["result"]?["protocolVersion"] == "2025-03-26")
-        #expect(replies[1]["result"]?["tools"]?.array?.map { $0["name"] } == ["pin_session", "unpin_session"])
+        #expect(replies[1]["result"]?["tools"]?.array?.map { $0["name"] } == ["pin_session", "unpin_session", "update_progress"])
         #expect(replies[2]["error"]?["code"] == -32601)
         #expect(replies[3]["result"]?["protocolVersion"] == .string(Mcp.supportedVersions[0]))
     }
@@ -204,6 +204,42 @@ import Testing
         let unknown = Mcp.handle("codex", ["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "pin_session"]],
                                  cwd: "/", box.ctx)
         #expect(unknown?["result"]?["isError"] == true)
+    }
+
+    @Test func updateProgressPinsAndKeepsProgress() {
+        let box = Sandbox(["MACAGENCY_AGENT_PID": "4242"])
+        Sessions.setStatus("claude", "s1", "working", process: 4242, box.ctx)
+        func call(_ arguments: JSON) -> JSON? {
+            Mcp.handle("claude", ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": ["name": "update_progress", "arguments": arguments]], cwd: "/code/blog", box.ctx)
+        }
+        func progress() -> JSON? { Pins.forAgent("claude", [], box.ctx).first?["progress"] }
+
+        #expect(call(["step": 1])?["result"]?["isError"] == true)  // task 필수
+        #expect(Pins.load(box.ctx).isEmpty)
+        #expect(call(["task": "테스트 작성", "step": 2, "total_steps": 5])?["result"]?["isError"] == nil)
+        #expect(Pins.load(box.ctx).map { $0["session"] } == ["s1"])  // 고정한다
+        #expect(progress()?["task"] == "테스트 작성" && progress()?["step"] == 2 && progress()?["total_steps"] == 5)
+        #expect(progress()?["state"] == "running")
+
+        // 다른 기록이 덮어써도 남고, 완료 표시 없이 작업이 끝나면 멈춤
+        Sessions.setStatus("claude", "s1", "working", process: nil, box.ctx)
+        #expect(progress()?["state"] == "running")
+        Sessions.record(request("stop", agent: "claude"), "stop", expired: nil, box.ctx)  // request()의 세션은 s1
+        #expect(progress()?["state"] == "stopped")
+
+        // 마지막 단계면 완료, 완료는 새 지시를 받아도 그대로 남는다
+        _ = call(["task": "끝", "step": 5, "total_steps": 5])
+        #expect(progress()?["state"] == "done")
+        Sessions.setStatus("claude", "s1", "working", process: nil, prompted: true, box.ctx)
+        #expect(progress()?["state"] == "done")
+        _ = call(["task": "다음 작업"])
+        Sessions.setStatus("claude", "s1", "working", process: nil, prompted: true, box.ctx)
+        #expect(progress()?["state"] == "stopped")
+
+        // 고정을 풀면 진행 상황도 지운다
+        Pins.remove("claude", "s1", box.ctx)
+        #expect(Sessions.read("claude", "s1", box.ctx)["progress"] == nil)
     }
 
     @Test func statuslineStoresLimits() {

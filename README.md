@@ -46,6 +46,9 @@ Uninstall from ⚙ Settings → **Uninstall MacAgency…**. Nothing else to inst
   <code>–</code> working. Glance and know who needs you.
 - **Just ask your agent to pin it.** Say "pin this session to the menu bar" and your agent does it
   (Claude Code, Codex and Copilot).
+- **Progress on the card.** Say "keep me posted on your progress in the menu bar" and your agent pins the session and
+  updates its card with the current task and step (e.g. 3/7) as it goes, without notifications. The first time,
+  Claude Code asks you to allow the `update_progress` tool; choose always allow.
 - **Start a new session with +.** Pick a folder, and a new terminal opens with your agent running.
 - **Hands on the keyboard.** Set a shortcut in Settings to open the menu from anywhere (no extra permission).
   In the menu: <kbd>⇥</kbd> next agent, <kbd>1</kbd>–<kbd>9</kbd> pick a session (<kbd>⌘1</kbd>–<kbd>⌘9</kbd> while typing a reply),

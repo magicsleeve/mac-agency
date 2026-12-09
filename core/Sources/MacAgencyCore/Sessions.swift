@@ -49,6 +49,7 @@ public enum Sessions {
             "agent_pid": Processes.agentPID(ctx).map { .int($0) } ?? previous["agent_pid"] ?? .null,
             "target_bundle": previous["target_bundle"] ?? .null,
         ]
+        if let progress = carryProgress(previous, stopped: status == "stop") { data["progress"] = progress }
         if let expired, status == "permission" || status == "stop" {
             data["expired"] = .object([
                 "kind": .string(request.kind), "title": .string(request.subtitle.isEmpty ? request.title : request.subtitle),
@@ -64,8 +65,9 @@ public enum Sessions {
 
     /// 상태 이벤트 훅이 부른다. ended면 기록과 고정을 지운다. process: 에이전트 PID (훅만 넘긴다)
     /// targetBundle: 사용자가 프롬프트를 보낼 때 맨 앞에 있던 앱 (없으면 이전 값 유지)
+    /// prompted: 사용자가 새 지시를 보냈다 (완료 표시 없던 진행 상황은 멈춘 것으로 본다)
     public static func setStatus(_ agent: String, _ session: String, _ status: String, process: Int?,
-                                 targetBundle: String? = nil, _ ctx: Context) {
+                                 targetBundle: String? = nil, prompted: Bool = false, _ ctx: Context) {
         guard !session.isEmpty else { return }
         let file = path(agent, session, ctx)
         if status == "ended" {
@@ -74,13 +76,56 @@ public enum Sessions {
             return
         }
         let previous = read(agent, session, ctx)
-        let data: JSONObject = [
+        var data: JSONObject = [
             "schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": .string(status),
             "updated": .double(Files.now), "transcript": .null, "offset": .null,
             "agent_pid": process.map { .int($0) } ?? previous["agent_pid"] ?? .null,
             "target_bundle": targetBundle.map { .string($0) } ?? previous["target_bundle"] ?? .null,
         ]
+        if let progress = carryProgress(previous, stopped: prompted || status == "stop") { data["progress"] = progress }
         try? Files.atomicWrite(file, JSON.object(data).dumps() + "\n")
+    }
+
+    /// 에이전트가 MCP update_progress로 알린 진행 상황 (세션 기록의 progress).
+    /// 다음 보고, 고정 해제, 세션 종료 때까지 남는다. 마지막 단계에 이르거나 done이면 완료로 본다
+    public static func setProgress(_ agent: String, _ session: String, task: String, step: Int?, total: Int?, done: Bool,
+                                   _ ctx: Context) {
+        guard !session.isEmpty else { return }
+        var data = read(agent, session, ctx)
+        if data.isEmpty {
+            data = ["schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": "working",
+                    "updated": .double(Files.now), "transcript": .null, "offset": .null, "agent_pid": .null]
+        }
+        var progress: JSONObject = ["task": .string(task), "at": .double(Files.now)]
+        if let step { progress["step"] = .int(step) }
+        if let total { progress["total_steps"] = .int(total) }
+        if done || (step != nil && total != nil && step! >= total!) { progress["done"] = true }
+        data["progress"] = .object(progress)
+        try? Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n")
+    }
+
+    static func clearProgress(_ agent: String, _ session: String, _ ctx: Context) {
+        var data = read(agent, session, ctx)
+        guard data["progress"] != nil else { return }
+        data["progress"] = nil
+        try? Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n")
+    }
+
+    /// 기록을 새로 쓸 때 진행 상황을 넘긴다. 완료 표시 없이 작업이 끝났거나(stop) 새 지시를 받았으면 멈춘 것이다
+    static func carryProgress(_ previous: JSONObject, stopped: Bool) -> JSON? {
+        guard var progress = previous["progress"]?.object else { return nil }
+        if stopped && progress["done"]?.bool != true { progress["stopped"] = true }
+        return .object(progress)
+    }
+
+    /// menu-state용 진행 상황: state = running | done | stopped
+    static func progressState(_ agent: String, _ session: String, _ ctx: Context) -> JSON {
+        guard var progress = read(agent, session, ctx)["progress"]?.object else { return .null }
+        let state = progress["done"]?.bool == true ? "done" : progress["stopped"]?.bool == true ? "stopped" : "running"
+        progress["state"] = .string(state)
+        progress["done"] = nil
+        progress["stopped"] = nil
+        return .object(progress)
     }
 
     /// 이 세션의 터미널로 관찰한 앱 (상태 훅이 남긴다). 환경 변수로 추정한 값보다 먼저 쓴다:
@@ -257,7 +302,8 @@ public enum Pins {
             }
             result.append(["session": .string(session), "project": .string(pin.truthyString("project") ?? ""),
                            "cwd": .string(pin.truthyString("cwd") ?? ""), "target_bundle": pin["target_bundle"] ?? .null,
-                           "status": status, "pending_id": mine.first?["id"] ?? .null])
+                           "status": status, "pending_id": mine.first?["id"] ?? .null,
+                           "progress": Sessions.progressState(agent, session, ctx)])
         }
         return result
     }
@@ -267,6 +313,7 @@ public enum Pins {
         let pins = load(ctx)
         let kept = pins.filter { !($0["agent"]?.string == agent && $0["session"]?.string == session) }
         if kept.count != pins.count { save(kept, ctx) }
+        Sessions.clearProgress(agent, session, ctx)  // 진행 상황은 고정한 카드에만 보인다
         return kept.count != pins.count
     }
 }

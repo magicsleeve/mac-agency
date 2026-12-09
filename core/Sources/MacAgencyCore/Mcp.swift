@@ -7,7 +7,9 @@ import Foundation
 public enum Mcp {
     public static let supportedVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
     static let instructions = "Mac Agency shows coding-agent sessions in the macOS menu bar. When the user asks to pin, keep, "
-        + "track or show this session in the menu bar, call pin_session; to stop showing it, call unpin_session."
+        + "track or show this session in the menu bar, call pin_session; to stop showing it, call unpin_session. "
+        + "When the user asks you to show, report or keep them updated on your progress, call update_progress whenever "
+        + "the step changes, and once more with done=true when the work is finished."
     static let empty: JSON = ["type": "object", "properties": .object([:]), "additionalProperties": false]
     static let tools: JSON = [
         ["name": "pin_session", "title": "Pin this session to the menu bar",
@@ -15,7 +17,16 @@ public enum Mcp {
          "inputSchema": empty],
         ["name": "unpin_session", "title": "Unpin this session",
          "description": "Remove the current agent session from the Mac Agency menu bar.", "inputSchema": empty],
+        ["name": "update_progress", "title": "Show progress in the menu bar",
+         "description": "Show what you are working on in the Mac Agency menu bar. Pins this session and replaces the progress shown on its card; it does not send a notification. Use it when the user asks you to show or report your progress, then call it whenever the step changes, and once more with done=true when the whole task is finished.",
+         "inputSchema": ["type": "object", "properties": [
+            "task": ["type": "string", "description": "What you are doing now, in one or two short sentences, in the user's language."],
+            "step": ["type": "integer", "minimum": 1, "description": "Current step number, starting at 1."],
+            "total_steps": ["type": "integer", "minimum": 1, "description": "Expected total number of steps, if known."],
+            "done": ["type": "boolean", "description": "True when the whole task is finished."],
+         ], "required": ["task"], "additionalProperties": false]],
     ]
+    static let taskLimit = 500
 
     static func text(_ text: String, error: Bool = false) -> JSON {
         var result: JSONObject = ["content": [["type": "text", "text": .string(text)]]]
@@ -23,13 +34,23 @@ public enum Mcp {
         return .object(result)
     }
 
-    static func call(_ agent: String, _ name: String?, cwd: String, _ ctx: Context) -> JSON {
+    static func call(_ agent: String, _ name: String?, _ arguments: JSONObject = [:], cwd: String, _ ctx: Context) -> JSON {
         do {
             switch name {
             case "pin_session":
                 let pin = try Pins.pinCurrent(agent, cwd: cwd, targetBundle: Processes.guessTargetBundle(ctx), ctx)
                 let label = pin.truthyString("project") ?? pin["session"]?.pythonStr ?? ""
                 return text("Pinned this \(agent) session (\(label)) to the Mac Agency menu bar.")
+            case "update_progress":
+                let task = (arguments["task"]?.string ?? "").pyStrip
+                if task.isEmpty { return text("task is required.", error: true) }
+                let step = arguments["step"]?.int.flatMap { $0 > 0 ? $0 : nil }
+                let total = arguments["total_steps"]?.int.flatMap { $0 > 0 ? $0 : nil }
+                let pin = try Pins.pinCurrent(agent, cwd: cwd, targetBundle: Processes.guessTargetBundle(ctx), ctx)
+                let session = pin["session"]?.string ?? ""
+                Sessions.setProgress(agent, session, task: task.scalarPrefix(taskLimit), step: step, total: total,
+                                     done: arguments["done"]?.bool ?? false, ctx)
+                return text("Progress shown in the Mac Agency menu bar.")
             case "unpin_session":
                 return text(try Pins.unpinCurrent(agent, ctx) ? "Unpinned this \(agent) session." : "This \(agent) session wasn't pinned.")
             default:
@@ -57,7 +78,7 @@ public enum Mcp {
         case "tools/list":
             reply["result"] = ["tools": tools]
         case "tools/call":
-            reply["result"] = call(agent, params["name"]?.string, cwd: cwd, ctx)
+            reply["result"] = call(agent, params["name"]?.string, params["arguments"]?.object ?? [:], cwd: cwd, ctx)
         default:
             reply["error"] = ["code": -32601, "message": .string("Method not found: \(message["method"]?.pythonStr ?? "None")")]
         }

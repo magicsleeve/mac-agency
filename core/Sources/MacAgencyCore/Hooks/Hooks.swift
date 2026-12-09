@@ -131,7 +131,8 @@ public enum HookRunner {
                         ToolDone.mark(update.session, tool, input, ctx)  // 승인 대기 중에 터미널에서 실행된 도구 호출
                     }
                     Sessions.setStatus(module.agent, update.session, update.status,
-                                       process: light ? nil : Processes.agentPID(ctx), targetBundle: observed, ctx)
+                                       process: light ? nil : Processes.agentPID(ctx), targetBundle: observed,
+                                       prompted: event.lowercased().hasPrefix("userprompt"), ctx)
                 }
                 return nil
             }
