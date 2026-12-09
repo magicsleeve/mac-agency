@@ -228,3 +228,23 @@ import Testing
     #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
     #expect(Sessions.observedTarget("claude", "s1", box.ctx) == nil)
 }
+
+/// 대기 메시지·원격 프롬프트처럼 다른 앱이 맨 앞일 때 제출된 프롬프트 한 번으로는 터미널을 바꾸지 않는다
+@Test func oneOffFrontmostDoesNotReplaceTerminal() {
+    let box = Sandbox(frontmost: "dev.herdr.app")  // 환경 변수 추정은 com.test.terminal
+    let prompt: JSON = ["session_id": "s1", "cwd": "/tmp/demo", "prompt": "hi"]
+    func submit(_ front: String) {
+        box.ctx.environment["MACAGENCY_FRONTMOST"] = front
+        _ = HookRunner.run(hook: "codex/v0_172", event: "UserPromptSubmit", input: Data(prompt.dumps().utf8), box.ctx)
+    }
+    submit("dev.herdr.app")
+    submit("com.google.Chrome")  // 한 번: 후보로만
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
+    submit("dev.herdr.app")  // 원래 앱을 다시 보면 후보를 버린다
+    submit("com.google.Chrome")
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
+    submit("com.google.Chrome")  // 두 번 연달아: 바꾼다
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "com.google.Chrome")
+    submit(Sandbox.terminal)  // 환경 변수 추정과 같으면 한 번에 바꾼다
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == Sandbox.terminal)
+}

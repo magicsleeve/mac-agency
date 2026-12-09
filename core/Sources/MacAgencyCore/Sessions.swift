@@ -49,6 +49,7 @@ public enum Sessions {
             "agent_pid": Processes.agentPID(ctx).map { .int($0) } ?? previous["agent_pid"] ?? .null,
             "target_bundle": previous["target_bundle"] ?? .null,
         ]
+        if let candidate = previous["target_candidate"] { data["target_candidate"] = candidate }
         if let progress = carryProgress(previous, stopped: status == "stop") { data["progress"] = progress }
         if let expired, status == "permission" || status == "stop" {
             data["expired"] = .object([
@@ -76,12 +77,14 @@ public enum Sessions {
             return
         }
         let previous = read(agent, session, ctx)
+        let target = adoptTarget(previous, observed: targetBundle, guess: { Processes.guessTargetBundle(ctx) })
         var data: JSONObject = [
             "schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": .string(status),
             "updated": .double(Files.now), "transcript": .null, "offset": .null,
             "agent_pid": process.map { .int($0) } ?? previous["agent_pid"] ?? .null,
-            "target_bundle": targetBundle.map { .string($0) } ?? previous["target_bundle"] ?? .null,
+            "target_bundle": target.bundle,
         ]
+        if let candidate = target.candidate { data["target_candidate"] = candidate }
         if let progress = carryProgress(previous, stopped: prompted || status == "stop") { data["progress"] = progress }
         try? Files.atomicWrite(file, JSON.object(data).dumps() + "\n")
     }
@@ -126,6 +129,20 @@ public enum Sessions {
         progress["done"] = nil
         progress["stopped"] = nil
         return .object(progress)
+    }
+
+    /// 프롬프트 제출 때 맨 앞 앱이 늘 그 세션의 터미널은 아니다: 작업 중 입력해 둔 메시지는 턴이 끝난 뒤 제출되고,
+    /// 예약·원격 프롬프트도 있다(2026-12-10, 대기 메시지가 Chrome을 맨 앞으로 기록해 Herdr로 돌아와도 거두지 못함).
+    /// 그래서 한 번 본 다른 앱으로 바로 바꾸지 않는다. 처음 보거나, 환경 변수 추정과 같거나, 두 번 연달아 보면 바꾸고,
+    /// 아니면 후보(target_candidate)로만 둔다
+    static func adoptTarget(_ previous: JSONObject, observed: String?, guess: () -> String?) -> (bundle: JSON, candidate: JSON?) {
+        let current = previous["target_bundle"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let candidate = previous["target_candidate"]
+        guard let observed, !observed.isEmpty else { return (current.map { .string($0) } ?? .null, candidate) }
+        if current == nil || observed == current || observed == guess() || candidate?.string == observed {
+            return (.string(observed), nil)
+        }
+        return (.string(current!), .string(observed))
     }
 
     /// 이 세션의 터미널로 관찰한 앱 (상태 훅이 남긴다). 환경 변수로 추정한 값보다 먼저 쓴다:
