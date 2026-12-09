@@ -47,6 +47,7 @@ public enum Sessions {
             "transcript": transcriptPath.map { .string($0) } ?? .null,
             "offset": offset.map { .int($0) } ?? .null,
             "agent_pid": Processes.agentPID(ctx).map { .int($0) } ?? previous["agent_pid"] ?? .null,
+            "target_bundle": previous["target_bundle"] ?? .null,
         ]
         if let expired, status == "permission" || status == "stop" {
             data["expired"] = .object([
@@ -62,7 +63,9 @@ public enum Sessions {
     }
 
     /// 상태 이벤트 훅이 부른다. ended면 기록과 고정을 지운다. process: 에이전트 PID (훅만 넘긴다)
-    public static func setStatus(_ agent: String, _ session: String, _ status: String, process: Int?, _ ctx: Context) {
+    /// targetBundle: 사용자가 프롬프트를 보낼 때 맨 앞에 있던 앱 (없으면 이전 값 유지)
+    public static func setStatus(_ agent: String, _ session: String, _ status: String, process: Int?,
+                                 targetBundle: String? = nil, _ ctx: Context) {
         guard !session.isEmpty else { return }
         let file = path(agent, session, ctx)
         if status == "ended" {
@@ -75,8 +78,16 @@ public enum Sessions {
             "schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": .string(status),
             "updated": .double(Files.now), "transcript": .null, "offset": .null,
             "agent_pid": process.map { .int($0) } ?? previous["agent_pid"] ?? .null,
+            "target_bundle": targetBundle.map { .string($0) } ?? previous["target_bundle"] ?? .null,
         ]
         try? Files.atomicWrite(file, JSON.object(data).dumps() + "\n")
+    }
+
+    /// 이 세션의 터미널로 관찰한 앱 (상태 훅이 남긴다). 환경 변수로 추정한 값보다 먼저 쓴다:
+    /// Herdr·tmux처럼 TERM_PROGRAM이나 조상 프로세스로는 화면을 그리는 앱을 알 수 없는 경우가 있다
+    public static func observedTarget(_ agent: String, _ session: String, _ ctx: Context) -> String? {
+        guard !session.isEmpty, let value = read(agent, session, ctx)["target_bundle"]?.string, !value.isEmpty else { return nil }
+        return value
     }
 
     static let keepSeconds = 7.0 * 86400
@@ -213,6 +224,7 @@ public enum Pins {
     /// 에이전트가 자기 세션을 고정한다 (MCP pin_session)
     public static func pinCurrent(_ agent: String, cwd: String, targetBundle: String?, _ ctx: Context) throws -> JSONObject {
         let session = try currentSession(agent, ctx)
+        let targetBundle = Sessions.observedTarget(agent, session, ctx) ?? targetBundle
         var trimmed = cwd
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
         let project = cwd.isEmpty ? "" : (trimmed.split(separator: "/").last.map(String.init) ?? "")

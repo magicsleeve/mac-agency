@@ -159,6 +159,14 @@ import Testing
     #expect(Processes.outermostAppBundle(["/bin/zsh", "/usr/bin/login"]) == nil)
 }
 
+/// Herdr는 libghostty라 TERM_PROGRAM=ghostty지만 맨 앞 앱은 Herdr.app이다
+@Test func herdrTargetsHerdrApp() {
+    let env = ["TERM_PROGRAM": "ghostty", "HC_TERMINAL_SOCKET": "/Users/u/.local/state/herdr-core/default/default.sock",
+               "MACAGENCY_FRONTMOST": ""]
+    #expect(Processes.guessTargetBundle(Context(environment: env)) == "dev.herdr.app")
+    #expect(Processes.guessTargetBundle(Context(environment: ["TERM_PROGRAM": "ghostty", "MACAGENCY_FRONTMOST": ""])) == "com.mitchellh.ghostty")
+}
+
 @Test func handoffIsShownUntilSessionMovesOn() {
     let box = Sandbox(frontmost: Sandbox.terminal)
     var asked = request(agent: "claude")
@@ -193,4 +201,30 @@ import Testing
     // 예전에 쌓인 하위 폴더는 목록에서 뺀다
     box.write("home/recent_folders.json", ["schema": 1, "folders": [.string(sub), .string(root)]])
     #expect(Launch.recentFolders(box.ctx) == [root])
+}
+
+/// 프롬프트를 보낼 때 맨 앞이던 앱을 그 세션의 터미널로 기억하고, 환경 변수로 추정한 값보다 먼저 쓴다
+@Test func promptSubmitRemembersFrontmostAsTarget() {
+    let box = Sandbox(output: "allow", delay: "10", frontmost: "dev.herdr.app")  // 환경 변수 추정은 com.test.terminal
+    let prompt: JSON = ["session_id": "s1", "cwd": "/tmp/demo", "prompt": "hi"]
+    _ = HookRunner.run(hook: "codex/v0_172", event: "UserPromptSubmit", input: Data(prompt.dumps().utf8), box.ctx)
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
+
+    // 다른 상태 기록·요청 기록이 덮어써도 남는다
+    _ = HookRunner.run(hook: "codex/v0_172", event: "PostToolUse", input: Data(prompt.dumps().utf8), box.ctx)
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
+
+    // 그 앱을 보고 있으면 알림 없이 넘긴다
+    let result = Engine.ask(request(), box.ctx)
+    #expect(result == HookResult("skipped", source: "focus", reason: "target-focused"))
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
+
+    // 자동 압축으로 다시 시작하거나 맨 앞이 이 앱 자신이면 기억을 바꾸지 않는다
+    box.ctx.environment["MACAGENCY_FRONTMOST"] = "com.other.app"
+    let compact: JSON = ["session_id": "s1", "cwd": "/tmp/demo", "source": "compact"]
+    _ = HookRunner.run(hook: "claude/v2_1", event: "SessionStart", input: Data(compact.dumps().utf8), box.ctx)
+    box.ctx.environment["MACAGENCY_FRONTMOST"] = "com.emuggie.macagency.menubar"
+    _ = HookRunner.run(hook: "codex/v0_172", event: "UserPromptSubmit", input: Data(prompt.dumps().utf8), box.ctx)
+    #expect(Sessions.observedTarget("codex", "s1", box.ctx) == "dev.herdr.app")
+    #expect(Sessions.observedTarget("claude", "s1", box.ctx) == nil)
 }

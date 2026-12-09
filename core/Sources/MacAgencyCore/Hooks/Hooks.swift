@@ -115,14 +115,15 @@ public enum HookRunner {
             if module.statusEvents.contains(where: { $0.0 == event }) {
                 // 알림 없이 세션 상태만 기록하고 바로 끝낸다 (도구 호출마다 실행될 수 있어 가볍게)
                 guard let update = module.toStatus(event, payload) else { return nil }
+                let observed = Processes.observedTerminal(event, payload, ctx)
                 if update.status == "started" {
                     // + 버튼의 최근 폴더: 세션을 시작한 작업 공간만 (요청의 cwd는 에이전트가 들어간 하위 폴더일 수 있다)
                     if let cwd = payload["cwd"]?.string { Launch.rememberFolder(cwd, ctx) }
-                    Launch.link(module.agent, update.session, targetBundle: Processes.guessTargetBundle(ctx), ctx)
+                    Launch.link(module.agent, update.session, targetBundle: observed ?? Processes.guessTargetBundle(ctx), ctx)
                     // 에이전트 PID도 기록한다: MCP 서버(pin_session)가 PID로 이 세션을 찾는다. 새 세션은 첫 지시 대기(!)
                     Sessions.setStatus(module.agent, update.session,
                                        Sessions.currentOr(module.agent, update.session, "stop", ctx),
-                                       process: Processes.agentPID(ctx), ctx)
+                                       process: Processes.agentPID(ctx), targetBundle: observed, ctx)
                 } else {
                     // 도구 호출마다 오는 PostToolUse는 가볍게 넘긴다(PID를 찾지 않음)
                     let light = event.lowercased() == "posttooluse"
@@ -130,7 +131,7 @@ public enum HookRunner {
                         ToolDone.mark(update.session, tool, input, ctx)  // 승인 대기 중에 터미널에서 실행된 도구 호출
                     }
                     Sessions.setStatus(module.agent, update.session, update.status,
-                                       process: light ? nil : Processes.agentPID(ctx), ctx)
+                                       process: light ? nil : Processes.agentPID(ctx), targetBundle: observed, ctx)
                 }
                 return nil
             }

@@ -14,6 +14,9 @@ public enum Processes {
 
     public static func guessTargetBundle(_ ctx: Context) -> String? {
         if let explicit = ctx.environment["__CFBundleIdentifier"], !explicit.isEmpty { return explicit }
+        // Herdr: 셸은 herdr-core(데몬, dev.herdr.core) 아래에서 돌고 화면은 Herdr.app(dev.herdr.app)이 그린다.
+        // libghostty를 써서 TERM_PROGRAM=ghostty라 ghostty로 보면 맨 앞 앱과 맞지 않는다
+        if let socket = ctx.environment["HC_TERMINAL_SOCKET"], socket.contains("herdr") { return "dev.herdr.app" }
         let terminal = (ctx.environment["TERM_PROGRAM"] ?? "").lowercased()
         for (name, bundle) in terminalBundles where terminal == name || terminal.hasPrefix(name) { return bundle }
         if let vscode = ctx.environment["VSCODE_IPC_HOOK_CLI"], !vscode.isEmpty { return "com.microsoft.VSCode" }
@@ -106,6 +109,17 @@ public enum Processes {
         timer.cancel()
         status?.pointee = process.terminationStatus
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// 사용자가 이 세션에 직접 입력했을 때(프롬프트 제출·세션 시작) 맨 앞 앱: 그 세션을 띄운 터미널이다.
+    /// 자동 압축(compact)으로 다시 시작하거나 맨 앞이 이 앱 자신(메뉴·알림)이면 터미널이 아닐 수 있어 남기지 않는다
+    static let ownBundles: Set<String> = ["com.emuggie.macagency.menubar", "com.emuggie.macagency.notifier"]
+
+    public static func observedTerminal(_ event: String, _ payload: JSONObject, _ ctx: Context) -> String? {
+        let name = event.lowercased()
+        let typed = name.hasPrefix("userprompt") || (name == "sessionstart" && payload["source"]?.string != "compact")
+        guard typed, let front = frontmostBundle(ctx), !ownBundles.contains(front) else { return nil }
+        return front
     }
 
     public static func frontmostBundle(_ ctx: Context) -> String? {
