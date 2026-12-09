@@ -26,6 +26,13 @@ struct MenuState: Decodable {
     let settings: SettingsState?  // 나중에 추가된 필드 (없으면 설정 화면을 숨긴다)
     let language: String?  // 나중에 추가된 필드
     let recent_folders: [String]?
+    let update: UpdateInfo?  // 새 버전 (나중에 추가된 필드)
+}
+
+/// GitHub에 지금보다 높은 버전의 릴리즈가 있다
+struct UpdateInfo: Decodable {
+    let version: String
+    let url: String
 }
 
 enum SettingValue: Decodable, Equatable {
@@ -1741,6 +1748,11 @@ struct SettingsView: View {
                     }
                 }
 
+                header(L("업데이트", "Updates"))
+                toggle(L("새 버전 확인", "Check for new versions"), "app.update_check",
+                       L("6시간마다 GitHub(공개 저장소)에서 최신 릴리즈를 확인해요(네트워크, 계정 정보는 보내지 않아요). 새 버전이 있으면 새로고침 버튼 옆에 아이콘이 떠요.",
+                         "Checks the latest release on GitHub (public repository) every 6 hours (network, no account info sent). When a new version is out, an icon appears next to the refresh button."))
+
                 header(L("사용량", "Usage"))
                 toggle(L("Copilot 한도를 GitHub에서 가져오기", "Fetch Copilot limits from GitHub"), "usage.copilot_github",
                        L("gh(GitHub CLI)에 로그인된 github.com 계정으로 10분마다 GitHub에 요청해요(네트워크). 끄면 이번 달 사용 횟수만 보여요.",
@@ -1924,6 +1936,14 @@ struct ContentView: View {
                 Image(nsImage: appIconImage).resizable().frame(width: 22, height: 22)
                 Text("MacAgency").font(.title3.bold())
                 Spacer()
+                if let update = store.state?.update, let url = URL(string: update.url) {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("새 버전 \(update.version)이 있어요. 누르면 릴리즈 페이지를 열어요.",
+                            "Version \(update.version) is available. Click to open the release page."))
+                }
                 Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless).help(L("새로고침", "Refresh"))
                 if store.state?.settings != nil {

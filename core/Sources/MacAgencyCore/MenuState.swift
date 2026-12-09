@@ -77,6 +77,7 @@ public enum MenuState {
             "language": .string(I18n.language(ctx)),
             "settings": UserSettings.state(ctx),
             "recent_folders": .array(Launch.recentFolders(ctx).map { .string($0) }),
+            "update": UpdateCheck.state(ctx),  // 새 버전이 있으면 {"version", "url"}
         ]
     }
 }

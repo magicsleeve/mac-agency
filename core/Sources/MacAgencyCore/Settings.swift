@@ -37,6 +37,7 @@ public enum UserSettings {
             "focus.return_delay_seconds": 2.0,
             "keyboard.dismiss_on_typing": false,
             "app.keyboard_nav": true,
+            "app.update_check": true,
             "usage.copilot_github": true,
             "usage.kiro_cli": true,
             "usage.antigravity_cli": true,

@@ -30,6 +30,7 @@ final class Sandbox {
             "MACAGENCY_NOTIFIER": notifier,
             "MACAGENCY_FRONTMOST": frontmost,
             "MACAGENCY_LANG": "ko",
+            "MACAGENCY_OFFLINE": "1",
             "FAKE_NOTIFIER_OUTPUT": output,
             "FAKE_NOTIFIER_DELAY": delay,
             "FAKE_NOTIFIER_ARGS": base + "/notifier-args",
