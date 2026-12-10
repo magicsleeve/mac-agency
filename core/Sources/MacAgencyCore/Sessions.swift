@@ -489,6 +489,9 @@ public enum Launch {
 
 /// 결과를 JSON lines로 남긴다. 메뉴 막대가 최근 결과와 오류를 읽는다.
 public enum Logs {
+    /// 로그 회전: 쓰고 나서 이 크기를 넘으면 hook.log → hook.log.1로 바꾼다(이전 .1은 지운다). 최대 약 2배를 쓴다
+    static let rotateBytes: UInt64 = 2 * 1024 * 1024
+
     /// 최근 기록 (끝 maxBytes에서 limit줄)
     public static func tail(limit: Int = 50, maxBytes: Int = 32 * 1024, _ ctx: Context) -> [JSONObject] {
         guard let lines = Files.tailLines(ctx.logFile, maxBytes: maxBytes) else { return [] }
@@ -511,7 +514,14 @@ public enum Logs {
         }() {
             handle.seekToEndOfFile()
             handle.write(Data(line.utf8))
+            let size = handle.offsetInFile
             try? handle.close()
+            // 훅 여러 개가 동시에 써도 괜찮다: 바꾸는 순간 열려 있던 핸들은 .1에 마저 쓰고, 다음 기록은 새 파일에 간다
+            if size > rotateBytes {
+                let old = path + ".1"
+                try? FileManager.default.removeItem(atPath: old)
+                try? FileManager.default.moveItem(atPath: path, toPath: old)
+            }
         } else {
             FileHandle.standardError.write(Data("macagency: 로그를 기록하지 못했습니다\n".utf8))
         }

@@ -229,6 +229,18 @@ import Testing
     #expect(Sessions.observedTarget("claude", "s1", box.ctx) == nil)
 }
 
+/// 로그가 커지면 hook.log.1로 넘기고 새로 쓴다 (최대 두 파일)
+@Test func logRotatesWhenLarge() {
+    let box = Sandbox()
+    let path = box.base + "/hook.log"
+    FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x20, count: Int(Logs.rotateBytes)))
+    Logs.write(["outcome": "first"], box.ctx)
+    #expect(FileManager.default.fileExists(atPath: path + ".1"))
+    #expect(!FileManager.default.fileExists(atPath: path))
+    Logs.write(["outcome": "second"], box.ctx)
+    #expect(box.log.map { $0["outcome"] } == ["second"])
+}
+
 /// 로그에 대상 앱·기다린 시간·맨 앞 앱이 바뀐 기록을 남긴다 (간헐적인 "돌아와도 안 거둬짐" 추적용)
 @Test func logRecordsTargetAndFrontmostChanges() {
     let box = Sandbox(output: "", delay: "10", frontmost: "com.other.app")
