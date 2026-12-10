@@ -237,6 +237,15 @@ import Testing
         Sessions.setStatus("claude", "s1", "working", process: nil, prompted: true, box.ctx)
         #expect(progress()?["state"] == "stopped")
 
+        // 완료한 진행 상황은 그 세션의 터미널로 돌아오면 지운다 (다른 앱이면 그대로)
+        _ = call(["task": "끝", "done": true])
+        #expect(!Pins.clearDoneProgress(frontmost: "com.other.app", box.ctx))
+        #expect(progress()?["state"] == "done")
+        #expect(Pins.clearDoneProgress(frontmost: Sandbox.terminal, box.ctx))
+        #expect(progress() == .null)
+        _ = call(["task": "진행 중"])
+        #expect(!Pins.clearDoneProgress(frontmost: Sandbox.terminal, box.ctx))  // 완료가 아니면 지우지 않는다
+
         // 고정을 풀면 진행 상황도 지운다
         Pins.remove("claude", "s1", box.ctx)
         #expect(Sessions.read("claude", "s1", box.ctx)["progress"] == nil)

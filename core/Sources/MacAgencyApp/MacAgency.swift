@@ -642,13 +642,38 @@ final class Store: ObservableObject {
     @Published var hotKeyFailed = false
     private var timer: Timer?
     private var scheduled = false
+    private var activation: NSObjectProtocol?
 
     init() {
         watchers = [
             DirectoryWatcher(path: Paths.pending) { [weak self] in self?.scheduleRefresh() },
             DirectoryWatcher(path: Paths.usage) { [weak self] in self?.scheduleRefresh() },
         ]
+        // 완료한 진행 상황은 그 세션의 터미널로 돌아오면 지운다 (앱 전환 알림, 권한 불필요)
+        activation = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let bundle = app.bundleIdentifier else { return }
+            self?.appActivated(bundle)
+        }
         scheduleRefresh()
+    }
+
+    /// 맨 앞에 "터미널로 돌아왔다고 볼 시간" 동안 머물면 그 앱이 터미널인 세션의 완료한 진행 상황을 지운다
+    private func appActivated(_ bundle: String) {
+        let delay: Double
+        switch settings["focus.return_delay_seconds"] {
+        case .double(let value)?: delay = value
+        case .int(let value)?: delay = Double(value)
+        default: delay = 2
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle else { return }
+            Task { @MainActor in
+                let cleared = await Task.detached { Pins.clearDoneProgress(frontmost: bundle, coreContext) }.value
+                if cleared { self?.scheduleRefresh() }
+            }
+        }
     }
 
     var pendingCount: Int { state?.pending_count ?? 0 }

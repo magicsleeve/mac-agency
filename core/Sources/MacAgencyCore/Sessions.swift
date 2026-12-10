@@ -297,6 +297,19 @@ public enum Pins {
         remove(agent, try currentSession(agent, ctx), ctx)
     }
 
+    /// 완료한 진행 상황은 그 세션의 터미널(대상 앱)로 돌아오면 지운다. 메뉴 막대 앱이 앱 전환을 보고 부른다. 지웠으면 true
+    public static func clearDoneProgress(frontmost: String, _ ctx: Context) -> Bool {
+        var cleared = false
+        for pin in load(ctx) {
+            guard let agent = pin["agent"]?.string, let session = pin["session"]?.string,
+                  Sessions.read(agent, session, ctx)["progress"]?["done"]?.bool == true,
+                  (Sessions.observedTarget(agent, session, ctx) ?? pin["target_bundle"]?.string) == frontmost else { continue }
+            Sessions.clearProgress(agent, session, ctx)
+            cleared = true
+        }
+        return cleared
+    }
+
     /// menu-state용: 고정한 세션과 지금 상태. 승인 대기가 있으면 그것을, 없으면 답장 대기를 가리킨다
     public static func forAgent(_ agent: String, _ entries: [JSONObject], _ ctx: Context) -> [JSONObject] {
         var result: [JSONObject] = []
