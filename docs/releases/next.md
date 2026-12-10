@@ -5,3 +5,4 @@ Changes since 0.0.4:
 - **New version check:** when a newer release is on GitHub, an icon appears next to the refresh button; click it to open the release page. Checks the public repository every 6 hours (no account info sent); turn it off in Settings → Updates.
 - **✕ always dismisses:** closing a request card now ends the wait even for a pinned session (before, it only collapsed the card and the request stayed). The pin stays.
 - **Log:** each request records its target app, how long it waited, and which apps were in front meanwhile, to trace requests that weren't dismissed when you returned.
+- **Settings → Open log file / Report a bug:** reveal hook.log in Finder, or open a new GitHub issue with version info filled in (no log is included; nothing is sent until you submit).

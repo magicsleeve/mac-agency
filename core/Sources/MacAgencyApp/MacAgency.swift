@@ -839,6 +839,18 @@ func countdown(to target: Double, now: Date) -> String {
     return String(format: L("%d분 %02d초 후", "in %dm %02ds"), minutes, seconds % 60)
 }
 
+/// 설정의 [로그 파일 열기]: Finder에서 hook.log를 선택해 보여 준다 (없으면 로그 폴더를 연다)
+func revealLogFile() {
+    let path = coreContext.logFile
+    if FileManager.default.fileExists(atPath: path) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    } else {
+        let folder = (path as NSString).deletingLastPathComponent
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(URL(fileURLWithPath: folder))
+    }
+}
+
 func ago(_ time: Double?, now: Date = Date()) -> String? {
     guard let time = time else { return nil }
     let minutes = Int(now.timeIntervalSince1970 - time) / 60
@@ -1827,6 +1839,18 @@ struct SettingsView: View {
                 .padding(.top, 8)
 
                 Divider().padding(.vertical, 4)
+                HStack {
+                    Text(L("문제가 있나요?", "Something wrong?")).font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("로그 파일 열기", "Open log file")) { revealLogFile() }.font(.caption)
+                        .help(L("Finder에서 hook.log를 보여 줘요", "Shows hook.log in Finder"))
+                    Button(L("버그 리포트", "Report a bug")) {
+                        if let url = BugReport.url(coreContext) { NSWorkspace.shared.open(url) }
+                    }
+                    .font(.caption)
+                    .help(L("GitHub 새 이슈 화면을 버전 정보를 채워 열어요. 로그는 넣지 않아요. 직접 제출해야 올라가요.",
+                            "Opens a new GitHub issue with version info filled in (no log). Nothing is sent until you submit."))
+                }
                 HStack {
                     Text(L("메뉴 막대 앱만 꺼져요. 알림과 승인은 계속 동작해요.", "Only the menu bar app quits. Notifications keep working."))
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

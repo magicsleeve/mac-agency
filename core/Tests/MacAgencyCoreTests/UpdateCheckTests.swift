@@ -27,6 +27,17 @@ import Testing
         #expect(UpdateCheck.state(current: "0.0.4", box.ctx) == .null)
     }
 
+    @Test func bugReportHasVersionsButNoLog() {
+        let box = Sandbox()
+        box.write("home/installed.json", ["schema": 1, "agents": ["claude": ["agent_version": "2.1.340", "hook": "claude/v2_1"]]])
+        let body = BugReport.body(box.ctx)
+        #expect(body.contains("MacAgency \(Pending.version)"))
+        #expect(body.contains("- claude 2.1.340 · hook claude/v2_1"))
+        let url = BugReport.url(box.ctx)?.absoluteString ?? ""
+        #expect(url.hasPrefix("https://github.com/magicsleeve/mac-agency/issues/new?labels=bug&body="))
+        #expect(url.count < 8000)
+    }
+
     @Test func refreshParsesRelease() {
         let box = Sandbox()
         let original = UpdateCheck.fetcher

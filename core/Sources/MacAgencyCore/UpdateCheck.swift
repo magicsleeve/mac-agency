@@ -96,3 +96,51 @@ public enum UpdateCheck {
         return ["version": .string(version), "url": .string(safeURL(record?["url"]?.string))]
     }
 }
+
+/// 설정의 [버그 리포트]: GitHub 새 이슈 화면을 미리 채워 연다. 사용자가 직접 제출해야 올라간다.
+/// 이슈는 공개되므로 환경 정보(버전)만 넣고 로그 내용은 넣지 않는다. 로그는 [로그 파일 열기]로 사용자가 골라 붙인다
+public enum BugReport {
+    public static let newIssueURL = "https://github.com/\(UpdateCheck.repository)/issues/new"
+
+    static var architecture: String {
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "x86_64"
+        #endif
+    }
+
+    /// 설치 기록에 남은 에이전트 버전과 변환기 (에이전트 명령은 실행하지 않는다)
+    static func agentLines(_ ctx: Context) -> [String] {
+        Manifest.agents(ctx).pairs.sorted { $0.0 < $1.0 }.map { agent, value in
+            let info = value.object ?? [:]
+            let version = info["agent_version"]?.string ?? "?"
+            let hook = info["hook"]?.string ?? "?"
+            return "- \(agent) \(version) · hook \(hook)"
+        }
+    }
+
+    public static func body(_ ctx: Context) -> String {
+        var lines = [
+            "**What happened**", "", "",
+            "**What you expected**", "", "",
+            "**Steps to reproduce**", "", "",
+            "**When** (approximate time, to find it in the log):", "", "",
+            "---",
+            "**Environment**",
+            "- MacAgency \(Pending.version)",
+            "- macOS \(ProcessInfo.processInfo.operatingSystemVersionString) (\(architecture))",
+        ]
+        lines += agentLines(ctx)
+        lines += ["",
+                  "**Log:** Settings → Open log file shows hook.log in Finder. If it helps, paste only the lines around the time above. "
+                  + "The log has project folder names and short session ids; remove anything you don't want public."]
+        return lines.joined(separator: "\n")
+    }
+
+    public static func url(_ ctx: Context) -> URL? {
+        var components = URLComponents(string: newIssueURL)
+        components?.queryItems = [URLQueryItem(name: "labels", value: "bug"), URLQueryItem(name: "body", value: body(ctx))]
+        return components?.url
+    }
+}
