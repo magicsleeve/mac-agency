@@ -108,16 +108,15 @@ public enum Engine {
 
     public static func ask(_ original: Request, _ ctx: Context) -> HookResult {
         var request = original
-        if let disabled = UserSettings.apply(&request, UserSettings.load(ctx)) {
+        // + 버튼으로 연 세션의 첫 완료(고정 첫 지시에 대한 답): 터미널을 보고 있어도 메뉴에 올려 첫 지시를 받는다
+        let greeting = request.kind == "stop" && request.focus == "skip" && Launch.takeGreeting(request.agent, request.session, ctx)
+        if let disabled = UserSettings.apply(&request, UserSettings.load(ctx), greeting: greeting) {
             return log(request, HookResult("skipped", source: "settings", reason: disabled), ctx)
         }
         if request.targetBundle == nil {
             request.targetBundle = Sessions.observedTarget(request.agent, request.session, ctx) ?? Processes.guessTargetBundle(ctx)
         }
-        // + 버튼으로 연 세션의 첫 완료(고정 첫 지시에 대한 답): 터미널을 보고 있어도 메뉴에 올려 첫 지시를 받는다
-        if request.kind == "stop" && request.focus == "skip" && Launch.takeGreeting(request.agent, request.session, ctx) {
-            request.focus = "defer"
-        }
+        if greeting { request.focus = "defer" }
         if request.banner && !Notifier.available(ctx) {
             return log(request, HookResult("error", source: "engine", reason: "no-notifier"), ctx)
         }

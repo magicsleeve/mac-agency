@@ -30,6 +30,8 @@ public enum UserSettings {
             "permission.timeout_minutes": 30,
             "permission.banner": true,
             "permission.banner_in_agent_app": false,
+            "stop.enabled": true,
+            "stop.reply": true,
             "stop.timeout_minutes": 30,
             "stop.banner": true,
             "stop.dismiss_on_return": true,
@@ -173,8 +175,9 @@ public enum UserSettings {
         return defaults
     }
 
-    /// 요청에 설정을 반영한다. 요청을 처리하지 않아야 하면 그 이유를 돌려준다
-    public static func apply(_ request: inout Request, _ values: JSONObject) -> String? {
+    /// 요청에 설정을 반영한다. 요청을 처리하지 않아야 하면 그 이유를 돌려준다.
+    /// greeting: + 버튼으로 연 세션의 첫 완료. 메뉴에서 첫 지시를 넣는 유일한 길이라 작업 완료 끄기·답장 끄기를 따르지 않는다
+    public static func apply(_ request: inout Request, _ values: JSONObject, greeting: Bool = false) -> String? {
         if values["agents.\(request.agent).enabled"]?.bool == false { return "disabled" }
         request.focusDelay = values["focus.return_delay_seconds"]?.double ?? 2
         guard kinds.contains(request.kind) else { return nil }
@@ -184,6 +187,14 @@ public enum UserSettings {
         // 에이전트 앱이 직접 알리는 요청: 알림이 두 번 뜨지 않게 배너를 끈다 (대기열·감시는 그대로)
         if request.kind == "permission" && request.appNotifies && values["permission.banner_in_agent_app"]?.bool != true {
             request.banner = false
+        }
+        if request.kind == "stop" && !greeting {
+            if values["stop.enabled"]?.bool == false { return "stop-off" }
+            // 답장 끄기: 알림만 띄우고 기다리지 않는다(에이전트를 붙잡지 않음, 답장은 터미널에서)
+            if values["stop.reply"]?.bool == false {
+                request.wait = false
+                request.actions.removeAll { $0 == "reply" }
+            }
         }
         if request.kind == "stop" {
             request.cancelOnFocus = values["stop.dismiss_on_return"]?.bool ?? true

@@ -1762,6 +1762,12 @@ struct SettingsView: View {
                          "The Claude desktop app already notifies for these. When off, they only appear in the menu bar list."))
 
                 header(L("작업 완료", "Task complete"))
+                toggle(L("작업 완료 알리기", "Notify when a task completes"), "stop.enabled",
+                       L("끄면 작업을 마쳐도 알림·메뉴에 올리지 않아요. + 버튼으로 연 세션의 첫 지시는 예외예요.",
+                         "When off, finished tasks don't show up in notifications or the menu. The first prompt of a session opened with + still does."))
+                toggle(L("알림·메뉴에서 바로 답장하기", "Reply from the notification or menu"), "stop.reply",
+                       L("끄면 알림만 띄우고 기다리지 않아요. 에이전트를 붙잡지 않고, 답장은 터미널에서 해요.",
+                         "When off, it only notifies and doesn't wait: the agent isn't held, and you reply in the terminal."))
                 timeout("stop.timeout_minutes")
                 toggle(L("알림 배너 띄우기", "Show notification banner"), "stop.banner",
                        L("끄면 메뉴 막대 대기열에만 올라와요.", "When off, requests only appear in the menu bar list."))

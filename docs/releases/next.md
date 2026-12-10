@@ -7,3 +7,4 @@ Changes since 0.0.4:
 - **Log:** each request records its target app, how long it waited, and which apps were in front meanwhile, to trace requests that weren't dismissed when you returned.
 - **Settings → Open log file / Report a bug:** reveal hook.log in Finder, or open a new GitHub issue with version info filled in (no log is included; nothing is sent until you submit).
 - **Antigravity usage:** reads it with `agy usage --json` (agy 1.5.28 or later). The old `agy -p "/usage"` could open a Google sign-in window when the token refresh failed, for example while offline.
+- **Settings → Task complete:** two new switches. *Notify when a task completes* turns completion notices off entirely; *Reply from the notification or menu* off makes them notify-only, so the agent isn't held waiting for a reply. The first prompt of a session opened with + is unaffected.

@@ -67,6 +67,25 @@ import Testing
         #expect(box.notifierArgs.isEmpty)
     }
 
+    /// 작업 완료 끄기: 처리하지 않는다. 답장 끄기: 알림만 띄우고 기다리지 않는다(답장 버튼 없음)
+    @Test func settingsStopOffAndReplyOff() {
+        let box = Sandbox(output: "")
+        _ = try? UserSettings.set("stop.enabled", "false", box.ctx)
+        #expect(Engine.ask(request("stop", actions: ["reply"]), box.ctx) == HookResult("skipped", source: "settings", reason: "stop-off"))
+        #expect(box.notifierArgs.isEmpty)
+        _ = try? UserSettings.set("stop.enabled", "true", box.ctx)
+        _ = try? UserSettings.set("stop.reply", "false", box.ctx)
+        #expect(Engine.ask(request("stop", actions: ["reply"]), box.ctx) == HookResult("skipped", source: "engine", reason: "notify-only"))
+        var shown = request("stop", actions: ["reply"])
+        #expect(UserSettings.apply(&shown, UserSettings.load(box.ctx)) == nil)
+        #expect(!shown.wait && shown.actions.isEmpty)
+        // + 버튼으로 연 세션의 첫 완료는 설정과 관계없이 기다린다
+        var greeting = request("stop", actions: ["reply"])
+        _ = try? UserSettings.set("stop.enabled", "false", box.ctx)
+        #expect(UserSettings.apply(&greeting, UserSettings.load(box.ctx), greeting: true) == nil)
+        #expect(greeting.wait && greeting.actions == ["reply"])
+    }
+
     /// 에이전트 앱이 직접 알리는 요청: 배너 없이 대기열에만 올리고 메뉴 응답으로 끝난다. 설정을 켜면 배너를 띄운다
     @Test func appNotifiedPermissionSkipsBanner() throws {
         let box = Sandbox(output: "allow", delay: "10")
