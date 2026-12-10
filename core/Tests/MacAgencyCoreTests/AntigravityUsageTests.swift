@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MacAgencyCore
 
-/// agy -p "/usage" --output-format json 실측 출력 (1.5.21)
+/// agy -p "/usage" --output-format json 실측 출력 (1.5.21). agy usage --json(1.5.28)도 같은 형식
 @Test func antigravityQuotaFromAgy() throws {
     let line = #"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-15T15:16:47Z\n","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0},"command":{"name":"usage","data":{"description":"…","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Hydrogen","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-15T15:16:47Z"}]}]}}}"#
     let data = try #require(try JSON.parse(line).object)

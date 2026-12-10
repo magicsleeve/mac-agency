@@ -460,7 +460,8 @@ enum CommandQuota {
     }
 }
 
-/// Antigravity 한도: agy -p "/usage" --output-format json (1.5.21 확인). 인증·네트워크는 agy가 한다(토큰·키체인 접근 없음).
+/// Antigravity 한도: agy usage --json (1.5.28 확인, 출력은 예전 agy -p "/usage" --output-format json과 같다).
+/// -p 방식은 토큰 갱신이 실패하면(오프라인 등) 브라우저로 구글 로그인을 띄워 바꿨다(2026-12-10). 인증·네트워크는 agy가 한다(토큰·키체인 접근 없음).
 /// 대화를 만들지 않고(conversation_id 빈 값) 훅도 실행되지 않는다. 한 번에 약 9초. 설정 usage.antigravity_cli
 public enum AntigravityQuota {
     /// {"command": {"name": "usage", "data": {"groups": [{"name", "buckets": [{"id", "name", "window", "remaining_fraction", "reset_time"}]}]}}}
@@ -480,7 +481,7 @@ public enum AntigravityQuota {
     static func fetch(_ ctx: Context) -> JSONObject {
         guard let agy = Versions.findBinary("antigravity", ctx) else { return ["error": "agy-missing"] }
         var status: Int32 = 0
-        let output = Processes.output(agy, ["-p", "/usage", "--output-format", "json"], timeout: 60, includeErrors: true, status: &status)
+        let output = Processes.output(agy, ["usage", "--json"], timeout: 60, includeErrors: true, status: &status)
         let line = output.pyLines.last { $0.hasPrefix("{") } ?? ""
         guard status == 0, let data = (try? JSON.parse(line))?.object, data["status"]?.string == "SUCCESS" else {
             let lower = output.lowercased()
