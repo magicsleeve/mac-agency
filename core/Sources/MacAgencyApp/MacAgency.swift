@@ -971,16 +971,16 @@ struct PendingCard: View {
                     if answerable { openApp(item.target_bundle) } else { store.respond(item, "click") }
                 }
                 .disabled(busy)
-                // ✕ (항상 보인다). 고정한 세션: 카드만 접는다(훅은 계속 기다려서 다시 펼쳐 답할 수 있다).
-                // 고정하지 않은 세션: 결정·답장 없이 훅을 끝낸다. 승인 요청은 터미널 프롬프트로 넘어가고, 작업 완료는 그대로 멈춘다
-                let pinned = item.pinned ?? false
-                Button { if pinned { collapse() } else { store.respond(item, "dismiss") } } label: {
+                // ✕ (항상 보인다): 결정·답장 없이 훅을 끝낸다. 승인 요청은 터미널 프롬프트로 넘어가고, 작업 완료는 그대로 멈춘다.
+                // 고정한 세션이어도 같다(예전엔 카드만 접어 훅이 남았고, 닫았는데 안 사라진다는 혼란이 있었다). 고정 아이콘은 남는다.
+                // 응답할 수 없는 항목(모르는 schema)만 카드를 접는다
+                Button { if item.can_answer { store.respond(item, "dismiss") } else { collapse() } } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(pinned ? L("카드 접기 (다시 펼쳐 답할 수 있어요)", "Collapse (open it again to answer)")
+                .help(!item.can_answer ? L("카드 접기", "Collapse")
                       : item.kind == "permission" ? L("닫기 — 터미널에서 답해요", "Dismiss — answer in the terminal") : L("닫기", "Dismiss"))
-                .disabled(busy || (!pinned && !item.can_answer))
+                .disabled(busy)
             }
             if !item.project.isEmpty || waiting > 1 {
                 HStack {

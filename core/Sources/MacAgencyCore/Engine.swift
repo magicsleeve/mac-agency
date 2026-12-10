@@ -12,14 +12,38 @@ public enum Engine {
         return Processes.frontmostBundle(ctx) == target
     }
 
+    /// 기다리는 동안 맨 앞 앱이 바뀐 기록 (로그의 front: [[경과 초, 번들 id]]).
+    /// "터미널로 돌아왔는데 안 거둬졌다" 같은 간헐적인 문제를 로그로 가리기 위해 남긴다. 번들 id만, 최근 30개
+    final class FocusTrace {
+        static let limit = 30
+        let started = Engine.now
+        var last: String?
+        var changes: [JSON] = []
+        var dropped = 0
+
+        func note(_ front: String?) {
+            let value = front ?? ""
+            if last == value { return }
+            last = value
+            if changes.count >= Self.limit { changes.removeFirst(); dropped += 1 }
+            changes.append([.double(((Engine.now - started) * 10).rounded() / 10), .string(value)])
+        }
+
+        var waited: Double { ((Engine.now - started) * 10).rounded() / 10 }
+    }
+
     /// 사용자가 대상 앱(터미널)으로 '돌아왔는지'. 맨 앞에 focus_delay초 동안 계속 있어야 돌아온 것으로 본다
     struct Return {
         let request: Request
         let ctx: Context
         var since: Double?
+        var trace: FocusTrace?
 
         mutating func check() -> Bool {
-            guard Engine.focused(request, ctx) else { since = nil; return false }
+            guard let target = request.targetBundle, !target.isEmpty else { since = nil; return false }
+            let front = Processes.frontmostBundle(ctx)
+            trace?.note(front)
+            guard front == target else { since = nil; return false }
             let current = Engine.now
             if since == nil { since = current }
             return current - (since ?? current) >= request.focusDelay
@@ -42,7 +66,8 @@ public enum Engine {
         return nil
     }
 
-    static func log(_ request: Request, _ result: HookResult, _ ctx: Context) -> HookResult {
+    static func log(_ request: Request, _ result: HookResult, _ ctx: Context, trace: FocusTrace? = nil,
+                    banner: Bool? = nil) -> HookResult {
         Sessions.record(request, Sessions.statusAfter(request, result), expired: expiredReason(request, result), ctx)
         var record: JSONObject = [
             "agent": .string(request.agent),
@@ -55,6 +80,13 @@ public enum Engine {
             "reason": .string(result.reason),
         ]
         record.merge(request.log)
+        if let trace {
+            record["target"] = request.targetBundle.map { .string($0) } ?? .null
+            record["waited"] = .double(trace.waited)
+            record["front"] = .array(trace.changes)
+            if trace.dropped > 0 { record["front_dropped"] = .int(trace.dropped) }
+        }
+        if let banner { record["banner"] = .bool(banner) }
         Logs.write(record, ctx)
         return result
     }
@@ -89,9 +121,10 @@ public enum Engine {
         if request.banner && !Notifier.available(ctx) {
             return log(request, HookResult("error", source: "engine", reason: "no-notifier"), ctx)
         }
-        var settle = Return(request: request, ctx: ctx)
+        let trace = FocusTrace()
+        var settle = Return(request: request, ctx: ctx, trace: trace)
         if request.focus == "skip" && settle.settle() {
-            return log(request, HookResult("skipped", source: "focus", reason: "target-focused"), ctx)
+            return log(request, HookResult("skipped", source: "focus", reason: "target-focused"), ctx, trace: trace)
         }
         if !request.wait {
             if !request.banner { return log(request, HookResult("skipped", source: "settings", reason: "banner-off"), ctx) }
@@ -110,26 +143,40 @@ public enum Engine {
         while true {
             let current = now
             if current >= deadline {
-                return log(request, HookResult("timeout", source: "engine", reason: "timeout-before-notification"), ctx)
+                return log(request, HookResult("timeout", source: "engine", reason: "timeout-before-notification"), ctx,
+                           trace: trace, banner: false)
             }
-            if current - started >= request.grace && !(request.focus == "defer" && focused(request, ctx)) { break }
-            if let result = check(pending, &watcher) { return log(request, result, ctx) }
+            if current - started >= request.grace && !(request.focus == "defer" && focusedNoting(request, trace, ctx)) { break }
+            if let result = check(pending, &watcher) { return log(request, result, ctx, trace: trace, banner: false) }
             Thread.sleep(forTimeInterval: pollSeconds)
         }
         let shown = request.banner ? Notifier.show(request, timeout: deadline - now, ctx) : nil
-        return log(request, wait(shown, request, pending, &watcher, deadline, ctx), ctx)
+        return log(request, wait(shown, request, pending, &watcher, deadline, trace, ctx), ctx, trace: trace, banner: shown != nil)
+    }
+
+    /// defer 대기 구간: 맨 앞인지 보면서 기록도 남긴다
+    static func focusedNoting(_ request: Request, _ trace: FocusTrace, _ ctx: Context) -> Bool {
+        guard let target = request.targetBundle, !target.isEmpty else { return false }
+        let front = Processes.frontmostBundle(ctx)
+        trace.note(front)
+        return front == target
     }
 
     static func wait(_ shown: Child?, _ request: Request, _ pending: PendingRequest,
-                     _ watcher: inout Watcher?, _ deadline: Double, _ ctx: Context) -> HookResult {
-        var returned = Return(request: request, ctx: ctx)
+                     _ watcher: inout Watcher?, _ deadline: Double, _ trace: FocusTrace, _ ctx: Context) -> HookResult {
+        var returned = Return(request: request, ctx: ctx, trace: trace)
+        var nextSample = 0.0
         defer { if let shown { close(shown) } }
         // 배너를 끈 경우(알림 없음) 메뉴 응답·감시·포커스·시간 초과만으로 끝난다
         while shown == nil || shown!.isRunning {
             if now >= deadline { return HookResult("timeout", source: "engine", reason: "timeout") }
             if let result = check(pending, &watcher) { return result }
-            if request.cancelOnFocus && returned.check() {
-                return HookResult("cancelled", source: "focus", reason: "returned-to-app")
+            if request.cancelOnFocus {
+                if returned.check() { return HookResult("cancelled", source: "focus", reason: "returned-to-app") }
+            } else if now >= nextSample {
+                // 포커스로 끝내지 않는 요청도 로그용으로 1초마다 맨 앞 앱을 기록한다
+                nextSample = now + 1
+                trace.note(Processes.frontmostBundle(ctx))
             }
             Thread.sleep(forTimeInterval: pollSeconds)
         }

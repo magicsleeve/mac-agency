@@ -229,6 +229,23 @@ import Testing
     #expect(Sessions.observedTarget("claude", "s1", box.ctx) == nil)
 }
 
+/// 로그에 대상 앱·기다린 시간·맨 앞 앱이 바뀐 기록을 남긴다 (간헐적인 "돌아와도 안 거둬짐" 추적용)
+@Test func logRecordsTargetAndFrontmostChanges() {
+    let box = Sandbox(output: "", delay: "10", frontmost: "com.other.app")
+    box.answerFromMenu("dismiss")
+    _ = Engine.ask(request("stop", actions: ["reply"]), box.ctx)
+    let record = box.log.last
+    #expect(record?["outcome"] == "dismissed")
+    #expect(record?["target"] == .string(Sandbox.terminal))
+    #expect(record?["waited"]?.double != nil)
+    #expect(record?["front"]?.array?.first?.array?.last == "com.other.app")
+
+    let focused = Sandbox(output: "", frontmost: Sandbox.terminal)
+    _ = Engine.ask(request("stop", actions: ["reply"]), focused.ctx)
+    #expect(focused.log.last?["reason"] == "target-focused")
+    #expect(focused.log.last?["front"]?.array?.first?.array?.last == .string(Sandbox.terminal))
+}
+
 /// 대기 메시지·원격 프롬프트처럼 다른 앱이 맨 앞일 때 제출된 프롬프트 한 번으로는 터미널을 바꾸지 않는다
 @Test func oneOffFrontmostDoesNotReplaceTerminal() {
     let box = Sandbox(frontmost: "dev.herdr.app")  // 환경 변수 추정은 com.test.terminal
