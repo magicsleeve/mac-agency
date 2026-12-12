@@ -38,8 +38,9 @@ the steps below build the same app from source.
    It never overwrites something it doesn't own: if a step is refused (✗), stop and show the message to the user.
 
 4. **Tell the user:**
-   - When the first notification appears, allow notifications for **AgentNotifier**.
-   - In System Settings → Notifications → AgentNotifier, set the style to **Alerts**, or notifications disappear after 5 seconds.
+   - Allow notifications for **MacAgency** when macOS asks.
+   - In System Settings → Notifications → MacAgency, set the style to **Alerts**, or notifications disappear after 5 seconds.
+   - Keep the menu bar app running: while it is quit, Mac Agency stays out of the way and agents ask in the terminal.
    - Restart agent sessions that are already running so they pick up the hooks.
 
 ## Update

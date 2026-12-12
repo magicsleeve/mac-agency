@@ -69,7 +69,7 @@ public struct Request {
 public struct HookResult: Equatable {
     public var outcome: String
     public var text = ""
-    /// notification | menu | watch | focus | keyboard | engine
+    /// notification | menu | watch | focus | keyboard | app | engine
     public var source = ""
     public var reason = ""
 

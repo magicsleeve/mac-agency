@@ -119,13 +119,11 @@ public enum Background {
 
 /// 메뉴 막대용 빠른 상태 점검. 파일 몇 개와 stat만, 에이전트 명령은 실행하지 않는다
 public enum Health {
-    static let alertReasons = ["unrecognized-payload", "protocol-error", "hook-error", "hook-missing", "no-notifier",
-                               "unauthorized", "unsupported-protocol"]
+    static let alertReasons = ["unrecognized-payload", "protocol-error", "hook-error", "hook-missing"]
 
     public static func warnings(_ ctx: Context) -> [String] {
         var found: [String] = []
         let lang = I18n.language(ctx)
-        if !Notifier.available(ctx) { found.append(I18n.t("notifier_missing", ctx, lang: lang)) }
         let data = Manifest.load(ctx)
         if data["unreadable_schema"] != nil { found.append(I18n.t("manifest_unknown", ctx, lang: lang)) }
         let agents = data["agents"]?.object ?? [:]

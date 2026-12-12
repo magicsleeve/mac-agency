@@ -111,6 +111,11 @@ public enum HookRunner {
             return nil
         }
         capture(hook, event, .object(payload), ctx)
+        // Claude 사용량: 응답을 받은 세션(턴 끝·도구 실행 직후)을 메뉴 막대 앱에 알린다. 앱은 이 세션의 상태표시줄 값을 보여 준다
+        if module.agent == "claude", ["stop", "posttooluse"].contains(event.lowercased()),
+           let session = payload["session_id"]?.string, !session.isEmpty {
+            HubClient.fire(["type": "activity", "agent": "claude", "session": .string(session)], ctx)
+        }
         do {
             if module.statusEvents.contains(where: { $0.0 == event }) {
                 // 알림 없이 세션 상태만 기록하고 바로 끝낸다 (도구 호출마다 실행될 수 있어 가볍게)

@@ -102,22 +102,17 @@ public enum Mcp {
     }
 }
 
-/// Claude Code 상태표시줄 명령 (Python bin/macagency-statusline). stdin 상태 JSON의 rate_limits를 저장하고 짧게 보여 준다.
-/// 메뉴 막대 앱은 이 파일(usage/claude.json)만 읽는다 (키체인·네트워크 없음)
+/// Claude Code 상태표시줄 명령. stdin 상태 JSON의 rate_limits를 메뉴 막대 앱에 보내고(앱이 없으면 버림), 이 세션의 값을 짧게 보여 준다.
+/// 어느 세션의 값을 메뉴에 보여 줄지는 앱(Hub, ClaudeUsage)이 정한다. 키체인·네트워크 없음
 public enum Statusline {
     public static func run(_ input: Data, _ ctx: Context) -> String? {
         guard let value = try? JSON.parse(input) else { return nil }
         let data = value.object ?? [:]
         var parts: [String] = []
-        if let incoming = data["rate_limits"]?.object, !incoming.isEmpty {
-            let path = ctx.stateHome + "/usage/claude.json"
-            let stored = Files.readJSON(path)?.object ?? [:]
-            // 이 값을 보낸 세션이 마지막으로 활동한 시각: transcript 수정 시각 (없으면 비교하지 않는다)
-            let activity = data["transcript_path"]?.string.flatMap { $0.isEmpty ? nil : modificationTime($0) }
-            let (limits, activities) = merge(stored["rate_limits"]?.object ?? [:], incoming,
-                                             storedActivity: stored["activity"]?.object ?? [:], activity: activity)
-            let record: JSON = ["captured_at": .double(Files.now), "rate_limits": .object(limits), "activity": .object(activities)]
-            try? Files.atomicWrite(path, record.dumps() + "\n")
+        if let limits = data["rate_limits"]?.object, !limits.isEmpty {
+            if let session = data["session_id"]?.string, !session.isEmpty {
+                HubClient.fire(["type": "usage", "agent": "claude", "session": .string(session), "rate_limits": .object(limits)], ctx)
+            }
             for (key, label) in [("five_hour", "5h"), ("seven_day", "7d")] {
                 if let used = limits[key]?.object?["used_percentage"]?.double {
                     parts.append("\(label) \(Int(used.rounded(.toNearestOrEven)))%")
@@ -126,34 +121,5 @@ public enum Statusline {
         }
         let model = data["model"]?.object?.truthyString("display_name") ?? ""
         return ([model] + parts).filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    /// 세션마다 마지막으로 받은 값을 가지고 있어, 오래 쉰 세션의 상태표시줄이 예전 값으로 덮어쓸 수 있다.
-    /// 창(five_hour·seven_day)마다: 새 값의 기간이 더 나중이면(초기화됨) 새 값, 더 이르면(지난 기간의 오래된 값) 기존 값.
-    /// 같은 기간(resets_at 같음)이면 더 최근에 활동한 세션(transcript 수정 시각)의 값. 초기화 쿠폰은 기간은 그대로 두고
-    /// 사용량만 내리므로 "큰 값"으로 고르면 안 된다(2026-12-12). 활동 시각을 모르면 예전처럼 큰 값
-    static func merge(_ stored: JSONObject, _ incoming: JSONObject, storedActivity: JSONObject = [:],
-                      activity: Double? = nil) -> (JSONObject, JSONObject) {
-        var result = stored
-        var activities = storedActivity
-        func take(_ key: String, _ value: JSON) {
-            result[key] = value
-            activities[key] = activity.map { .double($0) } ?? .null
-        }
-        for (key, value) in incoming.pairs {
-            guard let new = value.object, let old = stored[key]?.object,
-                  let newReset = new["resets_at"]?.double, let oldReset = old["resets_at"]?.double else {
-                take(key, value)
-                continue
-            }
-            if newReset < oldReset { continue }
-            if newReset > oldReset { take(key, value); continue }
-            if let activity, let previous = storedActivity[key]?.double {
-                if activity >= previous { take(key, value) }
-            } else if (new["used_percentage"]?.double ?? 0) >= (old["used_percentage"]?.double ?? 0) {
-                take(key, value)
-            }
-        }
-        return (result, activities)
     }
 }

@@ -10,32 +10,43 @@ import Testing
          "target_bundle": .string(Sandbox.terminal)]
     }
 
-    @Test func pendingDropsDeadOwnersAndSortsByAge() {
+    @Test func pendingIsSortedByAgeAndLeavesWhenHookEnds() {
         let box = Sandbox()
-        box.write("pending/b.json", entry("b", session: "s1", created: 20))
-        box.write("pending/a.json", entry("a", session: "s1", kind: "stop", created: 10))
-        box.write("pending/dead.json", entry("dead", session: "s2", pid: 999_999, created: 5))
-        box.write("pending/bad.json", ["id": "../x"])
+        let b = box.submit(entry("b", session: "s1", created: 20))
+        let a = box.submit(entry("a", session: "s1", kind: "stop", created: 10))
+        #expect(a != nil && b != nil)
         #expect(Pending.load(box.ctx).map { $0["id"]?.string } == ["a", "b"])
-        #expect(!Files.exists(box.base + "/pending/dead.json") && !Files.exists(box.base + "/pending/bad.json"))
+        // 다른 프로세스(CLI menu-state)는 소켓으로 묻는다
+        #expect(HubClient.ask(["type": "state"], box.ctx)?["pending"]?.array?.count == 2)
+        b?.close()  // 훅이 끝남
+        #expect(box.eventually { Pending.load(box.ctx).map { $0["id"]?.string } == ["a"] })
+        #expect(box.submit(["id": "../x"]) == nil)
+        a?.close()
     }
 
     @Test func respondValidatesActions() throws {
         let box = Sandbox()
-        box.write("pending/a.json", entry("a", session: "s1", kind: "stop", created: 1))
-        #expect(throws: CommandError.self) { try Pending.writeResponse("a", "allow", box.ctx) }
-        #expect(throws: CommandError.self) { try Pending.writeResponse("a", "reply", text: "  ", box.ctx) }
+        let link = try #require(box.submit(entry("a", session: "s1", kind: "stop", created: 1)))
+        let hub = try #require(box.hub)
+        #expect(throws: CommandError.self) { try hub.respond("a", "allow") }
+        #expect(throws: CommandError.self) { try hub.respond("a", "reply", text: "  ") }
         try Pending.respond("a", "reply", text: "", box.ctx)  // 빈 답장은 취소
-        #expect(!Files.exists(box.base + "/pending/a.response"))
+        if case .message = link.receive(timeout: 0.3) { Issue.record("빈 답장은 보내지 않는다") }
         try Pending.respond("a", "reply", text: "다음", box.ctx)
-        #expect(box.read("pending/a.response") == ["schema": 1, "action": "reply", "text": "다음"])
-        #expect(throws: CommandError.self) { try Pending.writeResponse("a", "dismiss", box.ctx) }  // 이미 응답함
+        guard case .message(let response) = link.receive(timeout: 2) else {
+            Issue.record("응답이 오지 않았다")
+            return
+        }
+        #expect(response["action"] == "reply" && response["text"] == "다음" && response["source"] == "menu")
+        #expect(throws: CommandError.self) { try hub.respond("a", "dismiss") }  // 이미 응답함
+        link.close()
     }
 
     @Test func pinsShowSessionState() throws {
         let box = Sandbox()
-        box.write("pending/a.json", entry("a", session: "waiting", kind: "stop", created: 2))
-        box.write("pending/b.json", entry("b", session: "waiting", created: 3))
+        let a = box.submit(entry("a", session: "waiting", kind: "stop", created: 2))
+        let b = box.submit(entry("b", session: "waiting", created: 3))
+        defer { a?.close(); b?.close() }
         try Pins.addFromRequest("a", box.ctx)
         Pins.add("claude", "idle", project: "idle", cwd: "/w/idle", targetBundle: nil, box.ctx)
         Sessions.setStatus("claude", "idle", "stop", process: nil, box.ctx)
@@ -67,10 +78,11 @@ import Testing
         #expect(throws: CommandError.self) { try UserSettings.set("agents.order", "codex,grok", box.ctx) }
         #expect(throws: CommandError.self) { try UserSettings.set("agents.order", "codex,codex", box.ctx) }
         // 메뉴도 같은 순서
-        box.write("pending/a.json", entry("a", session: "s1", created: 1))
+        let a = box.submit(entry("a", session: "s1", created: 1))
         var other = entry("b", session: "s2", created: 2).object!
         other["agent"] = "kiro"
-        box.write("pending/b.json", .object(other))
+        let b = box.submit(.object(other))
+        defer { a?.close(); b?.close() }
         let ids = (MenuState.build(box.ctx).object?["agents"]?.array ?? []).compactMap { $0.object?["id"]?.string }
         #expect(ids.firstIndex(of: "kiro")! < ids.firstIndex(of: "claude")!)
     }
@@ -115,7 +127,8 @@ import Testing
 
     @Test func menuStateCarriesWarningsAndAgents() {
         let box = Sandbox()
-        box.write("pending/a.json", entry("a", session: "s1", created: 1))
+        let a = box.submit(entry("a", session: "s1", created: 1))
+        defer { a?.close() }
         box.write("home/installed.json", ["schema": 1, "macagency": "1.0.0", "agents": ["claude": ["hook": "claude/v9_9"]]])
         let state = MenuState.build(box.ctx)
         #expect(state["schema"] == 1 && state["pending_count"] == 1)
@@ -251,51 +264,52 @@ import Testing
         #expect(Sessions.read("claude", "s1", box.ctx)["progress"] == nil)
     }
 
-    @Test func statuslineStoresLimits() {
+    @Test func statuslineSendsLimitsToApp() {
         let box = Sandbox()
-        let input = #"{"model": {"display_name": "Opus"}, "rate_limits": {"five_hour": {"used_percentage": 12.5}, "seven_day": {"used_percentage": 40.6}}}"#
+        let input = #"{"session_id": "a", "model": {"display_name": "Opus"}, "rate_limits": {"five_hour": {"used_percentage": 12.5}, "seven_day": {"used_percentage": 40.6}}}"#
         #expect(Statusline.run(Data(input.utf8), box.ctx) == "Opus · 5h 12% · 7d 41%")
-        #expect(box.read("home/usage/claude.json")?["rate_limits"]?["five_hour"]?["used_percentage"] == 12.5)
+        #expect(box.eventually { box.read("home/usage/claude.json")?["rate_limits"]?["five_hour"]?["used_percentage"] == 12.5 })
         #expect(Statusline.run(Data("not json".utf8), box.ctx) == nil)
+        // 앱이 꺼져 있으면 버린다 (상태표시줄 글자는 그대로)
+        let off = Sandbox(app: false)
+        #expect(Statusline.run(Data(input.utf8), off.ctx) == "Opus · 5h 12% · 7d 41%")
+        #expect(off.read("home/usage/claude.json") == nil)
     }
 
-    /// 오래 쉰 세션이 예전 값으로 덮어쓰지 않는다. 기간이 초기화되면 새 값을 쓴다
-    @Test func statuslineKeepsLatestWindowValue() {
+    /// 메뉴는 마지막으로 응답을 받은 세션(Stop·PostToolUse 활동 신호)의 값을 보여 준다.
+    /// 쉬던 세션이 상태표시줄을 다시 그리며 예전 값을 보내도 무시한다
+    @Test func usageFollowsLastActiveSession() {
         let box = Sandbox()
-        func run(_ five: Double, _ reset: Int) {
-            let input = #"{"rate_limits": {"five_hour": {"used_percentage": \#(five), "resets_at": \#(reset)}}}"#
+        func send(_ used: Int, _ session: String) {
+            let input = #"{"session_id": "\#(session)", "rate_limits": {"seven_day": {"used_percentage": \#(used), "resets_at": 4000000000}}}"#
             _ = Statusline.run(Data(input.utf8), box.ctx)
         }
-        func stored() -> JSON? { box.read("home/usage/claude.json")?["rate_limits"]?["five_hour"]?["used_percentage"] }
-        run(60, 1000)
-        run(40, 1000)   // 같은 기간의 오래된 값
-        #expect(stored() == 60)
-        run(70, 1000)
-        #expect(stored() == 70)
-        run(90, 500)    // 지난 기간의 값
-        #expect(stored() == 70)
-        run(5, 2000)    // 초기화됨
-        #expect(stored() == 5)
+        func shown() -> JSON? { box.read("home/usage/claude.json")?["rate_limits"]?["seven_day"]?["used_percentage"] }
+        func toolDone(_ session: String) {
+            let payload: JSON = ["session_id": .string(session), "cwd": "/w", "tool_name": "Bash", "tool_input": ["command": "ls"]]
+            _ = HookRunner.run(hook: "claude/v2_1", event: "PostToolUse", input: Data(payload.dumps().utf8), box.ctx)
+        }
+        send(50, "idle")
+        #expect(box.eventually { shown() == 50 })  // 활동 신호가 아직 없으면 가장 최근 값
+        send(8, "active")
+        toolDone("active")
+        #expect(box.eventually { shown() == 8 })
+        send(54, "idle")  // 쉬던 세션이 예전 값을 다시 보냄
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(shown() == 8)
+        send(9, "active")
+        #expect(box.eventually { shown() == 9 })
+        toolDone("idle")  // 쉬던 세션도 응답을 받으면 그 세션의 새 값
+        send(60, "idle")
+        #expect(box.eventually { shown() == 60 })
     }
 
-    /// 같은 기간이면 더 최근에 활동한 세션의 값: 초기화 쿠폰으로 사용량이 내려가도 반영하고, 쉬던 세션의 예전 값은 무시한다
-    @Test func statuslineFollowsMostRecentlyActiveSession() throws {
+    /// 초기화 시각이 지난 값은 0과 "초기화됨"으로 보여 준다
+    @Test func passedResetShowsZero() {
         let box = Sandbox()
-        let idle = box.base + "/idle.jsonl", active = box.base + "/active.jsonl"
-        FileManager.default.createFile(atPath: idle, contents: Data())
-        FileManager.default.createFile(atPath: active, contents: Data())
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: idle)
-        func run(_ used: Double, _ transcript: String) {
-            let input = #"{"transcript_path": "\#(transcript)", "rate_limits": {"seven_day": {"used_percentage": \#(used), "resets_at": 1000}}}"#
-            _ = Statusline.run(Data(input.utf8), box.ctx)
-        }
-        func stored() -> JSON? { box.read("home/usage/claude.json")?["rate_limits"]?["seven_day"]?["used_percentage"] }
-        run(79, idle)
-        run(1, active)   // 쿠폰으로 초기화: 같은 기간인데 줄었다
-        #expect(stored() == 1)
-        run(79, idle)    // 쉬던 세션이 예전 값을 다시 보냄
-        #expect(stored() == 1)
-        run(2, active)
-        #expect(stored() == 2)
+        box.write("home/usage/claude.json", ["captured_at": 1, "rate_limits": ["five_hour": ["used_percentage": 80, "resets_at": 100]]])
+        let rows = Usage.claude(box.ctx)
+        #expect(rows.first?["percent"] == 0.0)
+        #expect(rows.first?["note"] == "초기화됨")
     }
 }

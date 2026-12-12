@@ -58,7 +58,7 @@ public enum I18n {
         "usage_unavailable": ["ko": "로컬 기록에 사용량이 없어 표시할 수 없어요", "en": "Usage isn't available from local files"],
         "read_failed": ["ko": "읽기 실패: {error}", "en": "Failed to read: {error}"],
         // 상태 점검
-        "notifier_missing": ["ko": "알림 앱이 없습니다 — MacAgency를 다시 설치하세요", "en": "Notifier app missing — reinstall MacAgency"],
+        "usage_reset": ["ko": "초기화됨", "en": "Reset"],
         "manifest_unknown": ["ko": "설치 기록 형식을 모릅니다 — MacAgency를 다시 설치하세요",
                              "en": "Unknown install record format — reinstall MacAgency"],
         "hook_missing": ["ko": "{agent}: 변환기 {hook}가 없습니다 — MacAgency를 다시 설치하세요",

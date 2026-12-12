@@ -194,7 +194,7 @@ final class Child {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        // 훅은 SIGTERM을 무시하도록 바꿔 둔다(PendingRequest). 무시 설정은 자식에게 물려져 알림 앱이 종료 신호를 못 받으므로 기본값으로 돌린다
+        // 부모가 SIGTERM을 무시하도록 바꿔 뒀다면 그 설정이 자식에게 물려진다. 자식이 종료 신호를 받도록 기본값으로 돌린다
         var defaults = sigset_t()
         sigemptyset(&defaults)
         sigaddset(&defaults, SIGTERM)

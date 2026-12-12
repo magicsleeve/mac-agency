@@ -8,8 +8,8 @@ import Testing
         let result = Engine.ask(request(), box.ctx)
         #expect(result == HookResult("allow", source: "notification"))
         #expect(box.log.last?["outcome"]?.string == "allow")
-        #expect(box.notifierArgs.contains("--buttons") && box.notifierArgs.contains("yesno"))
-        #expect(Pending.load(box.ctx).isEmpty)  // 끝나면 대기열에서 지운다
+        #expect(box.banners.first?.buttons == "yesno")
+        #expect(box.eventually { Pending.load(box.ctx).isEmpty })  // 끝나면 대기열에서 지운다
     }
 
     @Test func replyKeepsLineBreaks() {
@@ -37,7 +37,7 @@ import Testing
         let box = Sandbox(output: "allow", frontmost: Sandbox.terminal)
         let result = Engine.ask(request(), box.ctx)
         #expect(result == HookResult("skipped", source: "focus", reason: "target-focused"))
-        #expect(box.notifierArgs.isEmpty)
+        #expect(box.banners.isEmpty)
     }
 
     @Test func deferQueuesWithoutBannerWhileFocused() {
@@ -45,7 +45,7 @@ import Testing
         box.answerFromMenu("allow")
         let result = Engine.ask(request(focus: "defer", cancelOnFocus: false), box.ctx)
         #expect(result == HookResult("allow", source: "menu"))
-        #expect(box.notifierArgs.isEmpty)  // 보고 있는 동안 알림은 띄우지 않았다
+        #expect(box.banners.isEmpty)  // 보고 있는 동안 알림은 띄우지 않았다
     }
 
     @Test func timeoutIsRecordedAsExpired() {
@@ -64,7 +64,7 @@ import Testing
         _ = try? UserSettings.set("permission.banner", "false", box.ctx)
         box.answerFromMenu("allow")
         #expect(Engine.ask(request(), box.ctx) == HookResult("allow", source: "menu"))
-        #expect(box.notifierArgs.isEmpty)
+        #expect(box.banners.isEmpty)
     }
 
     /// 작업 완료 끄기: 처리하지 않는다. 답장 끄기: 알림만 띄우고 기다리지 않는다(답장 버튼 없음)
@@ -72,7 +72,7 @@ import Testing
         let box = Sandbox(output: "")
         _ = try? UserSettings.set("stop.enabled", "false", box.ctx)
         #expect(Engine.ask(request("stop", actions: ["reply"]), box.ctx) == HookResult("skipped", source: "settings", reason: "stop-off"))
-        #expect(box.notifierArgs.isEmpty)
+        #expect(box.banners.isEmpty)
         _ = try? UserSettings.set("stop.enabled", "true", box.ctx)
         _ = try? UserSettings.set("stop.reply", "false", box.ctx)
         #expect(Engine.ask(request("stop", actions: ["reply"]), box.ctx) == HookResult("skipped", source: "engine", reason: "notify-only"))
@@ -93,26 +93,49 @@ import Testing
         quiet.appNotifies = true
         box.answerFromMenu("allow")
         #expect(Engine.ask(quiet, box.ctx) == HookResult("allow", source: "menu"))
-        #expect(box.notifierArgs.isEmpty)
+        #expect(box.banners.isEmpty)
 
         let loud = Sandbox(output: "deny")
         try UserSettings.set("permission.banner_in_agent_app", "true", loud.ctx)
         #expect(Engine.ask(quiet, loud.ctx) == HookResult("deny", source: "notification"))
-        #expect(!loud.notifierArgs.isEmpty)
+        #expect(!loud.banners.isEmpty)
     }
 
     /// 대상 앱에서 키 입력(메뉴 막대 앱이 감지): 그 앱을 기다리는 요청만, 막 올라온 건 빼고 결정 없이 끝낸다
-    @Test func typingInTargetAppEndsRequest() throws {
+    @Test func typingInTargetAppEndsRequest() {
         let box = Sandbox()
-        var waiting = request()
-        waiting.targetBundle = Sandbox.terminal
-        let pending = try PendingRequest(waiting, box.ctx)
-        defer { pending.close() }
+        let finished = ResultBox()
+        Thread.detachNewThread { finished.set(Engine.ask(request(), box.ctx)) }
+        #expect(box.eventually { !Pending.load(box.ctx).isEmpty })
         #expect(Pending.typedIn(Sandbox.terminal, box.ctx).isEmpty)  // 막 올라온 요청은 건너뛴다
         #expect(Pending.typedIn("com.other.app", minAge: 0, box.ctx).isEmpty)  // 다른 앱
-        #expect(Pending.typedIn(Sandbox.terminal, minAge: 0, box.ctx) == [pending.requestID])
-        var watcher: Watcher? = nil
-        #expect(Engine.check(pending, &watcher) == HookResult("cancelled", source: "keyboard", reason: "typed-in-app"))
+        #expect(Pending.typedIn(Sandbox.terminal, minAge: 0, box.ctx).count == 1)
+        #expect(finished.wait(5) == HookResult("cancelled", source: "keyboard", reason: "typed-in-app"))
+    }
+
+    /// 메뉴 막대 앱이 꺼져 있으면 관여하지 않는다
+    @Test func appOffLeavesAgentAlone() {
+        let box = Sandbox(output: "allow", app: false)
+        #expect(Engine.ask(request(), box.ctx) == HookResult("skipped", source: "engine", reason: "app-off"))
+        #expect(box.log.last?["reason"] == "app-off")
+    }
+
+    /// 기다리는 중에 앱이 꺼지면 바로 결정 없이 끝난다 (시간 초과까지 기다리지 않는다)
+    @Test func quittingAppEndsWaitingHook() {
+        let box = Sandbox(output: "", delay: "10")
+        Thread.detachNewThread {
+            _ = box.eventually(5) { !Pending.load(box.ctx).isEmpty }
+            box.quitApp()
+        }
+        let started = Date()
+        #expect(Engine.ask(request(), box.ctx) == HookResult("cancelled", source: "app", reason: "app-gone"))
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    /// 알림을 닫으면(✕) 결정 없이 끝난다
+    @Test func dismissingNotificationEndsWithoutDecision() {
+        let box = Sandbox(output: "dismissed")
+        #expect(Engine.ask(request("stop", actions: ["reply"]), box.ctx) == HookResult("dismissed", source: "notification"))
     }
 
     @Test func notifyOnlyDoesNotWait() {
@@ -121,13 +144,16 @@ import Testing
         let result = Engine.ask(request(actions: [], wait: false), box.ctx)
         #expect(result == HookResult("skipped", source: "engine", reason: "notify-only"))
         #expect(Date().timeIntervalSince(started) < 2)
+        #expect(box.eventually { box.banners.first?.detached == true })
+        #expect(Pending.load(box.ctx).isEmpty)  // 대기열에는 올리지 않는다
     }
 
     @Test func transcriptAnswerCancelsNotification() throws {
         let box = Sandbox(output: "", delay: "10")
         let transcript = box.base + "/t.jsonl"
         FileManager.default.createFile(atPath: transcript, contents: Data())
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.5)
             let lines = [
                 #"{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}"#,
                 #"{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}}"#,

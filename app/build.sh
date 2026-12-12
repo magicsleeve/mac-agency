@@ -1,6 +1,6 @@
 #!/bin/bash
 # 메뉴 막대 앱(core/Sources/MacAgencyApp, Swift 패키지의 MacAgency 제품)을 MacAgency.app으로 묶고 ad-hoc 서명한다.
-# 개발용 앱(화면 확인·--snapshot)은 저장소의 알림 앱을 찾도록 저장소 경로를 Info.plist(MacAgencyRoot)에 넣는다.
+# 개발용 앱(화면 확인·--snapshot)은 저장소 경로를 Info.plist(MacAgencyRoot)에 넣는다 (내려받은 앱과 구분).
 #
 # app/package.sh가 쓰는 환경변수:
 #   MACAGENCY_OUT=<폴더>   앱을 만들 폴더 (기본: app/)

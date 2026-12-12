@@ -91,12 +91,25 @@ public enum Engine {
         return result
     }
 
-    static func check(_ pending: PendingRequest, _ watcher: inout Watcher?) -> HookResult? {
-        if let response = pending.takeResponse() {
-            if response.action == "dismiss" { return HookResult("dismissed", source: "menu") }  // 메뉴의 ✕
+    /// 허브(메뉴 막대 앱)의 응답·연결 끊김·감시를 본다. 최대 wait초 기다린다
+    static func check(_ link: HubConnection, _ watcher: inout Watcher?, wait: Double) -> HookResult? {
+        switch link.receive(timeout: wait) {
+        case .closed:
+            // 메뉴 막대 앱이 꺼졌다: 결정 없이 끝내 에이전트 자체 프롬프트로 넘긴다
+            return HookResult("cancelled", source: "app", reason: "app-gone")
+        case .message(let message) where message["type"]?.string == "response":
+            let action = message["action"]?.string ?? ""
+            let source = message["source"]?.string ?? "menu"
+            if action == "dismiss" { return HookResult("dismissed", source: source) }  // 메뉴의 ✕, 알림 닫기
             // 대상 앱에서 키 입력: 사용자가 에이전트 자체 프롬프트에서 답하는 중
-            if response.action == "typed" { return HookResult("cancelled", source: "keyboard", reason: "typed-in-app") }
-            return HookResult(response.action, text: response.text, source: "menu")
+            if action == "typed" { return HookResult("cancelled", source: "keyboard", reason: "typed-in-app") }
+            if action == "reply" {
+                let text = (message["text"]?.string ?? "").pyStrip
+                return text.isEmpty ? HookResult("dismissed", source: source) : HookResult("reply", text: text, source: source)
+            }
+            if ["allow", "always", "deny", "click"].contains(action) { return HookResult(action, source: source) }
+        default:
+            break
         }
         if var active = watcher {
             let reason = active.poll()
@@ -117,27 +130,31 @@ public enum Engine {
             request.targetBundle = Sessions.observedTarget(request.agent, request.session, ctx) ?? Processes.guessTargetBundle(ctx)
         }
         if greeting { request.focus = "defer" }
-        if request.banner && !Notifier.available(ctx) {
-            return log(request, HookResult("error", source: "engine", reason: "no-notifier"), ctx)
+        // 메뉴 막대 앱이 꺼져 있으면 관여하지 않는다 (알림·대기열 모두 앱이 맡는다)
+        guard let link = HubClient.connect(ctx) else {
+            return log(request, HookResult("skipped", source: "engine", reason: "app-off"), ctx)
         }
+        defer { link.close() }
         let trace = FocusTrace()
         var settle = Return(request: request, ctx: ctx, trace: trace)
         if request.focus == "skip" && settle.settle() {
             return log(request, HookResult("skipped", source: "focus", reason: "target-focused"), ctx, trace: trace)
         }
+        let id = Files.newID()
+        let entry = Pending.entry(request, id: id)
         if !request.wait {
             if !request.banner { return log(request, HookResult("skipped", source: "settings", reason: "banner-off"), ctx) }
-            _ = Notifier.show(request, timeout: detachedTimeout, detached: true, ctx)
+            link.send(["type": "notify", "entry": .object(entry), "timeout": .double(detachedTimeout)])
             return log(request, HookResult("skipped", source: "engine", reason: "notify-only"), ctx)
         }
 
         var watcher = Watchers.create(request.watch, ctx)
         let started = now
         let deadline = started + request.timeout
-        guard let pending = try? PendingRequest(request, ctx) else {
-            return log(request, HookResult("error", source: "engine", reason: "pending-write-failed"), ctx)
+        guard link.send(["type": "request", "entry": .object(entry)]), case .message(let ack) = link.receive(timeout: 3),
+              ack["type"]?.string == "ok" else {
+            return log(request, HookResult("skipped", source: "engine", reason: "app-unavailable"), ctx)
         }
-        defer { pending.close() }
         // 알림 없이 대기열에만 올려둔 채 기다리는 구간: 유예 시간, 그리고 대상 앱을 보고 있는 동안(defer)
         while true {
             let current = now
@@ -146,11 +163,12 @@ public enum Engine {
                            trace: trace, banner: false)
             }
             if current - started >= request.grace && !(request.focus == "defer" && focusedNoting(request, trace, ctx)) { break }
-            if let result = check(pending, &watcher) { return log(request, result, ctx, trace: trace, banner: false) }
-            Thread.sleep(forTimeInterval: pollSeconds)
+            if let result = check(link, &watcher, wait: pollSeconds) { return log(request, result, ctx, trace: trace, banner: false) }
         }
-        let shown = request.banner ? Notifier.show(request, timeout: deadline - now, ctx) : nil
-        return log(request, wait(shown, request, pending, &watcher, deadline, trace, ctx), ctx, trace: trace, banner: shown != nil)
+        if request.banner { link.send(["type": "banner", "id": .string(id), "timeout": .double(deadline - now)]) }
+        let result = wait(link, request, &watcher, deadline, trace, ctx)
+        link.send(["type": "end", "id": .string(id)])
+        return log(request, result, ctx, trace: trace, banner: request.banner)
     }
 
     /// defer 대기 구간: 맨 앞인지 보면서 기록도 남긴다
@@ -161,15 +179,13 @@ public enum Engine {
         return front == target
     }
 
-    static func wait(_ shown: Child?, _ request: Request, _ pending: PendingRequest,
-                     _ watcher: inout Watcher?, _ deadline: Double, _ trace: FocusTrace, _ ctx: Context) -> HookResult {
+    static func wait(_ link: HubConnection, _ request: Request, _ watcher: inout Watcher?, _ deadline: Double,
+                     _ trace: FocusTrace, _ ctx: Context) -> HookResult {
         var returned = Return(request: request, ctx: ctx, trace: trace)
         var nextSample = 0.0
-        defer { if let shown { close(shown) } }
-        // 배너를 끈 경우(알림 없음) 메뉴 응답·감시·포커스·시간 초과만으로 끝난다
-        while shown == nil || shown!.isRunning {
+        while true {
             if now >= deadline { return HookResult("timeout", source: "engine", reason: "timeout") }
-            if let result = check(pending, &watcher) { return result }
+            if let result = check(link, &watcher, wait: pollSeconds) { return result }
             if request.cancelOnFocus {
                 if returned.check() { return HookResult("cancelled", source: "focus", reason: "returned-to-app") }
             } else if now >= nextSample {
@@ -177,17 +193,6 @@ public enum Engine {
                 nextSample = now + 1
                 trace.note(Processes.frontmostBundle(ctx))
             }
-            Thread.sleep(forTimeInterval: pollSeconds)
         }
-        return Notifier.parse(String(decoding: shown?.readOutput() ?? Data(), as: UTF8.self))
-    }
-
-    /// 알림 앱은 SIGTERM을 받으면 알림을 지우고 아무것도 출력하지 않고 끝난다
-    static func close(_ child: Child) {
-        guard child.isRunning else { return }
-        child.terminate()
-        let limit = now + 5
-        while child.isRunning && now < limit { Thread.sleep(forTimeInterval: 0.05) }
-        if child.isRunning { child.forceKill() }
     }
 }

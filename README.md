@@ -66,6 +66,8 @@ The robot in your menu bar (<img src="docs/images/menubar.png" width="16" alt=""
 
 ## Good to know
 
+- **Keep the menu bar app running.** Notifications and approvals go through it. When you quit it, Mac Agency stays
+  out of the way and your agents ask in the terminal as usual.
 - **Back in the terminal, Mac Agency steps aside.** When you switch to the terminal app your agent runs in, its
   notification is withdrawn and a waiting "Task complete" reply is handed back to the terminal. While a reply is
   waiting, the agent can't take input typed in the terminal, so this keeps your terminal usable.

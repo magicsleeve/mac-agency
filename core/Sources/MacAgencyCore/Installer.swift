@@ -12,7 +12,6 @@ public struct Installer {
     static let claudebar = "claudebar/permission_hook.py"
     static let mcpName = "macagency"
     public static let mcpAgents = ["claude", "codex", "copilot", "kiro"]  // 상태 훅이 있어 세션을 찾을 수 있는 에이전트
-    static let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
     public var ctx: Context
     /// 훅·MCP·상태표시줄이 가리킬 앱 (보통 ~/Applications/MacAgency.app)
@@ -40,7 +39,6 @@ public struct Installer {
     public var installedApp: String { ctx.home + "/Applications/MacAgency.app" }
     public var hookPath: String { app + "/Contents/MacOS/macagency-hook" }
     public var cliPath: String { app + "/Contents/MacOS/macagency-cli" }
-    var notifierApp: String { app + "/Contents/Helpers/AgentNotifier.app" }
     public var launchAgentPath: String { ctx.home + "/Library/LaunchAgents/\(Installer.appLabel).plist" }
 
     // MARK: - 설정 파일 편집
@@ -468,7 +466,7 @@ public struct Installer {
         app = installedApp
         do {
             try copyApp(from: source)
-            // 사용자가 이미 [그래도 열기]로 허용한 앱이다. 안의 알림 앱이 따로 막히지 않게 "인터넷에서 받음" 표시를 지운다
+            // 사용자가 이미 [그래도 열기]로 허용한 앱이다. 안의 실행 파일이 따로 막히지 않게 "인터넷에서 받음" 표시를 지운다
             _ = run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", installedApp], 60)
             step("✓", "앱 복사", installedApp)
         } catch {
@@ -476,7 +474,6 @@ public struct Installer {
             return false
         }
         useLoginPath()
-        _ = run([Installer.lsregister, "-f", notifierApp], 30)  // 알림 센터가 앱 이름·아이콘을 읽게
         let operation = Files.exists(launchAgentPath) ? "restart" : "install"
         return installSteps(statusline: withStatusline, appOperation: operation, step: step, emit: emit)
     }
@@ -535,14 +532,15 @@ public struct Installer {
             step("·", "Claude 사용량", "건너뜀")
         }
         let marks = ["ok": "✓", "info": "·", "warn": "⚠", "error": "✗"]
-        for check in doctor() where ["warn", "error"].contains(check.level) {
+        for check in doctor(appCheck: false) where ["warn", "error"].contains(check.level) {
             step(marks[check.level] ?? "·", check.subject, check.message)
             if check.level == "error" { ok = false }
         }
         if ok {
             emit("")
-            emit("끝났습니다. 첫 알림이 뜨면 AgentNotifier 알림을 허용하고, 시스템 설정 → 알림 → AgentNotifier에서")
-            emit("스타일을 '알림'으로 바꾸세요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용됩니다.")
+            emit("끝났습니다. 첫 알림이 뜨면 MacAgency 알림을 허용하고, 시스템 설정 → 알림 → MacAgency에서")
+            emit("스타일을 '알림'으로 바꾸세요. 메뉴 막대 앱이 꺼져 있으면 알림·승인 요청을 받지 않습니다.")
+            emit("이미 실행 중인 에이전트 세션은 다시 시작해야 적용됩니다.")
         }
         return ok
     }
@@ -571,19 +569,16 @@ public struct Installer {
         public let message: String
     }
 
-    public func doctor() -> [Check] {
+    /// appCheck: 메뉴 막대 앱이 떠 있는지 본다 (설치 직후에는 막 다시 시작해 아직 안 떴을 수 있어 끈다)
+    public func doctor(appCheck: Bool = true) -> [Check] {
         var checks: [Check] = []
         func add(_ level: String, _ subject: String, _ message: String) { checks.append(Check(level: level, subject: subject, message: message)) }
-        let notifier = notifierApp + "/Contents/MacOS/AgentNotifier"
-        if FileManager.default.isExecutableFile(atPath: notifier) {
-            let out = run([notifier, "--protocol-info"], 5).1.pyStrip
-            if out == String(Notifier.protocolVersion) {
-                add("ok", "알림 앱", "프로토콜 v\(out)")
+        if appCheck {
+            if HubClient.alive(ctx) {
+                add("ok", "앱 실행", "메뉴 막대 앱이 실행 중")
             } else {
-                add("error", "알림 앱", "프로토콜이 맞지 않습니다('\(out)', 필요 v\(Notifier.protocolVersion)) — MacAgency를 다시 설치")
+                add("warn", "앱 실행", "메뉴 막대 앱이 실행 중이 아님 — 꺼져 있으면 알림·승인 요청을 받지 않습니다 (MacAgency를 여세요)")
             }
-        } else {
-            add("error", "알림 앱", "없음 (\(notifierApp)) — MacAgency를 다시 설치")
         }
         let record = Manifest.load(ctx)
         if let installed = record["macagency"]?.string, installed != Pending.version {

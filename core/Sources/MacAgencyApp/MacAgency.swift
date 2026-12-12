@@ -2,13 +2,15 @@
 //
 // 화면만 그린다. 무엇을 보여줄지는 MacAgencyCore의 MenuState.build가 JSON으로 정하고,
 // 버튼은 MacAgencyCore(Pending.respond 등)를 부른다. 키체인에 접근하지 않는다.
-// 대기열 폴더가 바뀌면 즉시, 메뉴가 열려 있는 동안엔 30초마다 다시 읽는다.
+// 훅·상태표시줄 명령은 이 앱의 허브(Hub, 소켓)로 요청·사용량을 보낸다. 알림도 이 앱이 띄운다(Notifications).
+// 앱이 꺼져 있으면 macAgency는 관여하지 않는다. 허브가 바뀌었다고 알리면 즉시, 메뉴가 열려 있는 동안엔 30초마다 다시 읽는다.
 import AppKit
 import Combine
 import Carbon.HIToolbox
 import MacAgencyCore
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 // MARK: - menu-state schema 1
 
@@ -192,18 +194,17 @@ struct ProgressState: Decodable {
 // MARK: - 실행 도우미
 
 enum Paths {
-    /// 저장소에서 빌드한 앱만 저장소 경로를 안다 (알림 앱을 거기서 찾는다). 내려받은 앱은 nil
+    /// 저장소에서 빌드한 앱만 저장소 경로를 안다. 내려받은 앱은 nil
     static let root: String? = Bundle.main.object(forInfoDictionaryKey: "MacAgencyRoot") as? String
     // 핵심 로직(Context)과 같은 환경변수를 따른다 (테스트용)
     static let env = ProcessInfo.processInfo.environment
     static let stateHome = env["MACAGENCY_HOME"] ?? NSHomeDirectory() + "/Library/Application Support/macagency"
-    static let pending = env["MACAGENCY_STATE_DIR"] ?? stateHome + "/pending"
     static let usage = stateHome + "/usage"
 }
 
 // MARK: - 내려받은 앱의 설치·제거
 
-/// app/package.sh로 만든 앱은 훅(Contents/MacOS/macagency-hook), 명령(macagency), 알림 앱(Contents/Helpers)을 담고 있다.
+/// app/package.sh로 만든 앱은 훅(Contents/MacOS/macagency-hook)과 명령(macagency-cli)을 담고 있다.
 /// 처음 열면 ~/Applications로 자기를 복사하고 훅·자동 실행을 설치한다(Installer.setup). 저장소 개발용 빌드는 해당 없음.
 enum BundleSetup {
     static var isBundled: Bool {
@@ -251,8 +252,8 @@ enum BundleSetup {
             let done = NSAlert()
             done.messageText = ok ? L("설치했어요", "Installed") : L("설치하지 못했어요", "Installation failed")
             done.informativeText = ok
-                ? L("메뉴 막대의 로봇 아이콘을 눌러 보세요. 첫 알림이 뜨면 허용하고, 시스템 설정 → 알림 → AgentNotifier에서 스타일을 '알림'으로 바꾸세요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용돼요.",
-                    "Click the robot in the menu bar. Allow notifications when the first one appears, and set System Settings → Notifications → AgentNotifier to Alerts. Restart agent sessions that are already running.")
+                ? L("메뉴 막대의 로봇 아이콘을 눌러 보세요. 알림을 허용하고, 시스템 설정 → 알림 → MacAgency에서 스타일을 '알림'으로 바꾸세요. 메뉴 막대 앱이 꺼져 있으면 알림·승인 요청을 받지 않아요. 이미 실행 중인 에이전트 세션은 다시 시작해야 적용돼요.",
+                    "Click the robot in the menu bar. Allow notifications, and set System Settings → Notifications → MacAgency to Alerts. While the menu bar app is off, you get no notifications or approval requests. Restart agent sessions that are already running.")
                 : L("아래 내용을 확인하세요.", "See the details below.")
             done.accessoryView = outputView(output)
             done.runModal()
@@ -319,6 +320,115 @@ enum BundleSetup {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         DispatchQueue.main.async { BundleSetup.offerSetup() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        appHub?.stop()  // 기다리던 훅은 연결이 끊긴 것을 보고 결정 없이 끝난다
+    }
+}
+
+/// 이 앱의 허브 (훅·명령과 소켓으로 통신). 설치 창만 띄우는 내려받은 앱·화면 확인용 실행에서는 nil
+nonisolated(unsafe) var appHub: Hub?
+
+// MARK: - 알림
+
+/// 이 앱이 직접 띄우는 알림. 허브가 부른다(BannerPresenter). 승인·항상 허용·거부·답장 버튼, 누르면 대상 앱으로 이동
+final class Notifications: NSObject, UNUserNotificationCenterDelegate, BannerPresenter {
+    static let shared = Notifications()
+    static let allow = "ALLOW", always = "ALWAYS", deny = "DENY", reply = "REPLY"
+
+    private struct Shown {
+        let hub: Hub
+        let activate: String?
+    }
+
+    private let center = UNUserNotificationCenter.current()
+    private let lock = NSLock()
+    private var shown: [String: Shown] = [:]
+    private var categoriesLanguage = ""
+
+    func start() {
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// 버튼 이름은 등록할 때 정해지므로 언어가 바뀌면 다시 등록한다. 메인 스레드에서만
+    private func registerCategories(_ language: String) {
+        guard language != categoriesLanguage else { return }
+        categoriesLanguage = language
+        func T(_ ko: String, _ en: String) -> String { language == "ko" ? ko : en }
+        let allow = UNNotificationAction(identifier: Self.allow, title: T("승인", "Approve"), options: [])
+        let always = UNNotificationAction(identifier: Self.always, title: T("항상 허용", "Always allow"), options: [])
+        let deny = UNNotificationAction(identifier: Self.deny, title: T("거부", "Deny"), options: [.destructive])
+        let reply = UNTextInputNotificationAction(identifier: Self.reply, title: T("답장", "Reply"), options: [],
+                                                  textInputButtonTitle: T("보내기", "Send"),
+                                                  textInputPlaceholder: T("다음 지시", "Next instruction"))
+        let sets: [String: [UNNotificationAction]] = ["yesno": [allow, deny], "always": [allow, always, deny], "none": [], "reply": [reply]]
+        center.setNotificationCategories(Set(sets.map { name, actions in
+            UNNotificationCategory(identifier: name, actions: actions, intentIdentifiers: [], options: [.customDismissAction])
+        }))
+    }
+
+    func show(_ banner: Banner, _ hub: Hub) {
+        DispatchQueue.main.async { [self] in
+            registerCategories(banner.language)
+            lock.lock()
+            shown[banner.id] = Shown(hub: hub, activate: banner.activate)
+            lock.unlock()
+            let content = UNMutableNotificationContent()
+            content.title = banner.title
+            content.subtitle = banner.subtitle
+            content.body = banner.body
+            content.sound = .default
+            content.categoryIdentifier = banner.buttons
+            center.add(UNNotificationRequest(identifier: banner.id, content: content, trigger: nil))
+            if banner.detached {
+                // 기다리지 않는 알림은 정한 시간 뒤 거둔다 (기다리는 알림은 훅이 끝나면 허브가 거둔다)
+                DispatchQueue.main.asyncAfter(deadline: .now() + banner.timeout) { [weak self] in self?.remove(banner.id) }
+            }
+        }
+    }
+
+    func remove(_ id: String) {
+        lock.lock()
+        shown[id] = nil
+        lock.unlock()
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        completionHandler()
+        let id = response.notification.request.identifier
+        lock.lock()
+        let item = shown[id]
+        lock.unlock()
+        guard let item else { return }
+        switch response.actionIdentifier {
+        case Self.allow: item.hub.answered(banner: id, "allow")
+        case Self.always: item.hub.answered(banner: id, "always")
+        case Self.deny: item.hub.answered(banner: id, "deny")
+        case Self.reply: item.hub.answered(banner: id, "reply", text: (response as? UNTextInputNotificationResponse)?.userText ?? "")
+        case UNNotificationDismissActionIdentifier: item.hub.answered(banner: id, "dismissed")
+        default:
+            // 알림 본문을 누름: 대상 앱을 앞으로 가져오고 창으로 이동(click)으로 끝낸다
+            if let bundle = item.activate, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
+                    item.hub.answered(banner: id, "click")
+                }
+            } else {
+                item.hub.answered(banner: id, "click")
+            }
+        }
+        remove(id)
     }
 }
 
@@ -646,7 +756,6 @@ final class Store: ObservableObject {
 
     init() {
         watchers = [
-            DirectoryWatcher(path: Paths.pending) { [weak self] in self?.scheduleRefresh() },
             DirectoryWatcher(path: Paths.usage) { [weak self] in self?.scheduleRefresh() },
         ]
         // 완료한 진행 상황은 그 세션의 터미널로 돌아오면 지운다 (앱 전환 알림, 권한 불필요)
@@ -656,7 +765,24 @@ final class Store: ObservableObject {
                   let bundle = app.bundleIdentifier else { return }
             self?.appActivated(bundle)
         }
+        startHub()
         scheduleRefresh()
+    }
+
+    /// 대기열·알림·사용량을 맡는 허브를 띄운다. 설치 창을 띄우는 내려받은 앱과 화면 확인용 실행(--snapshot, --icon)은 띄우지 않는다
+    private func startHub() {
+        let args = CommandLine.arguments
+        guard appHub == nil, !args.contains("--snapshot"), !args.contains("--icon"), !BundleSetup.needsSetup else { return }
+        Notifications.shared.start()
+        if let hub = Hub.start(coreContext, presenter: Notifications.shared) {
+            hub.onChange = { [weak self] in Task { @MainActor in self?.scheduleRefresh() } }
+            appHub = hub
+        } else {
+            // 업데이트로 다시 시작할 때 이전 앱이 아직 소켓을 쥐고 있을 수 있다. 잠시 뒤 다시 시도한다
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                Task { @MainActor in self?.startHub() }
+            }
+        }
     }
 
     /// 맨 앞에 "터미널로 돌아왔다고 볼 시간" 동안 머물면 그 앱이 터미널인 세션의 완료한 진행 상황을 지운다

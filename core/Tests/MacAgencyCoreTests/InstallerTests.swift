@@ -177,6 +177,7 @@ final class InstallBox {
         #expect(!t.installer.doctor().contains { $0.subject == "codex" && $0.level == "error" })
         t.write(".codex/hooks.json", [:])
         #expect(t.installer.doctor().contains { $0.subject == "codex" && $0.message.hasPrefix("설정에 훅이 없습니다") })
-        #expect(t.installer.doctor().contains { $0.subject == "알림 앱" && $0.level == "error" })
+        #expect(t.installer.doctor().contains { $0.subject == "앱 실행" })  // 메뉴 막대 앱이 떠 있는지
+        #expect(!t.installer.doctor(appCheck: false).contains { $0.subject == "앱 실행" })
     }
 }

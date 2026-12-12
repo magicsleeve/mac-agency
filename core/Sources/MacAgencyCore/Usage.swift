@@ -49,6 +49,11 @@ public enum Usage {
         var rows: [JSON] = []
         for (key, label) in [("five_hour", "window_session"), ("seven_day", "window_weekly")] {
             if let window = limits[key]?.object, let used = window["used_percentage"]?.double {
+                // 초기화 시각이 지났으면 그 뒤로 응답을 받은 세션이 없어도 0이다
+                if let reset = window["resets_at"]?.double, reset <= Files.now {
+                    rows.append(row(I18n.t(label, ctx), percent: 0, asOf: data["captured_at"] ?? .null, note: I18n.t("usage_reset", ctx)))
+                    continue
+                }
                 rows.append(row(I18n.t(label, ctx), percent: used, resetsAt: epoch(window["resets_at"]),
                                 asOf: data["captured_at"] ?? .null))
             }

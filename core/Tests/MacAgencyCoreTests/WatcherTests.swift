@@ -46,7 +46,7 @@ import Testing
     // 이전에 같은 명령이 끝난 표시는 새 요청을 끝내지 않는다
     try Files.atomicWrite(ToolDone.directory(ctx) + "/" + ToolDone.key("s1", "Bash", input), String(Files.now - 5))
     let finished = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async {
+    Thread.detachNewThread {
         _ = HookRunner.run(hook: "claude/v2_1", event: "PermissionRequest", input: Data(permission.dumps().utf8), ctx)
         finished.signal()
     }
