@@ -5,7 +5,7 @@ import Foundation
 /// 대기 항목은 "schema" 번호를 가진다 (모르는 schema는 메뉴에서 응답 불가로 보인다).
 public enum Pending {
     public static let schema = 1
-    public static let version = "0.0.5"  // 대기 항목의 "macagency"
+    public static let version = "0.1.0"  // 대기 항목의 "macagency"
     static let responses = ["allow", "always", "deny", "click", "reply", "dismiss", "typed"]
     /// 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기, 대상 앱에서 키 입력
     static let alwaysAllowed = ["click", "dismiss", "typed"]
