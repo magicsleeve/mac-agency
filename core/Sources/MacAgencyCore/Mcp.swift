@@ -111,8 +111,12 @@ public enum Statusline {
         var parts: [String] = []
         if let incoming = data["rate_limits"]?.object, !incoming.isEmpty {
             let path = ctx.stateHome + "/usage/claude.json"
-            let limits = merge(Files.readJSON(path)?["rate_limits"]?.object ?? [:], incoming)
-            let record: JSON = ["captured_at": .double(Files.now), "rate_limits": .object(limits)]
+            let stored = Files.readJSON(path)?.object ?? [:]
+            // 이 값을 보낸 세션이 마지막으로 활동한 시각: transcript 수정 시각 (없으면 비교하지 않는다)
+            let activity = data["transcript_path"]?.string.flatMap { $0.isEmpty ? nil : modificationTime($0) }
+            let (limits, activities) = merge(stored["rate_limits"]?.object ?? [:], incoming,
+                                             storedActivity: stored["activity"]?.object ?? [:], activity: activity)
+            let record: JSON = ["captured_at": .double(Files.now), "rate_limits": .object(limits), "activity": .object(activities)]
             try? Files.atomicWrite(path, record.dumps() + "\n")
             for (key, label) in [("five_hour", "5h"), ("seven_day", "7d")] {
                 if let used = limits[key]?.object?["used_percentage"]?.double {
@@ -125,20 +129,31 @@ public enum Statusline {
     }
 
     /// 세션마다 마지막으로 받은 값을 가지고 있어, 오래 쉰 세션의 상태표시줄이 예전 값으로 덮어쓸 수 있다.
-    /// 창(five_hour·seven_day)마다: 같은 기간(resets_at 같음)이면 사용량이 줄지 않으니 큰 값,
-    /// 새 값의 기간이 더 나중이면(초기화됨) 새 값, 더 이르면(지난 기간의 오래된 값) 기존 값
-    static func merge(_ stored: JSONObject, _ incoming: JSONObject) -> JSONObject {
+    /// 창(five_hour·seven_day)마다: 새 값의 기간이 더 나중이면(초기화됨) 새 값, 더 이르면(지난 기간의 오래된 값) 기존 값.
+    /// 같은 기간(resets_at 같음)이면 더 최근에 활동한 세션(transcript 수정 시각)의 값. 초기화 쿠폰은 기간은 그대로 두고
+    /// 사용량만 내리므로 "큰 값"으로 고르면 안 된다(2026-12-12). 활동 시각을 모르면 예전처럼 큰 값
+    static func merge(_ stored: JSONObject, _ incoming: JSONObject, storedActivity: JSONObject = [:],
+                      activity: Double? = nil) -> (JSONObject, JSONObject) {
         var result = stored
+        var activities = storedActivity
+        func take(_ key: String, _ value: JSON) {
+            result[key] = value
+            activities[key] = activity.map { .double($0) } ?? .null
+        }
         for (key, value) in incoming.pairs {
             guard let new = value.object, let old = stored[key]?.object,
                   let newReset = new["resets_at"]?.double, let oldReset = old["resets_at"]?.double else {
-                result[key] = value
+                take(key, value)
                 continue
             }
             if newReset < oldReset { continue }
-            if newReset == oldReset, (old["used_percentage"]?.double ?? 0) > (new["used_percentage"]?.double ?? 0) { continue }
-            result[key] = value
+            if newReset > oldReset { take(key, value); continue }
+            if let activity, let previous = storedActivity[key]?.double {
+                if activity >= previous { take(key, value) }
+            } else if (new["used_percentage"]?.double ?? 0) >= (old["used_percentage"]?.double ?? 0) {
+                take(key, value)
+            }
         }
-        return result
+        return (result, activities)
     }
 }

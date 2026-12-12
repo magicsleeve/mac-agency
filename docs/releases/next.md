@@ -8,3 +8,4 @@ Changes since 0.0.4:
 - **Settings → Open log file / Report a bug:** reveal hook.log in Finder, or open a new GitHub issue with version info filled in (no log is included; nothing is sent until you submit).
 - **Antigravity usage:** reads it with `agy usage --json` (agy 1.5.28 or later). The old `agy -p "/usage"` could open a Google sign-in window when the token refresh failed, for example while offline.
 - **Settings → Task complete:** two new switches. *Notify when a task completes* turns completion notices off entirely; *Reply from the notification or menu* off makes them notify-only, so the agent isn't held waiting for a reply. The first prompt of a session opened with + is unaffected.
+- **Claude usage after a reset:** when usage drops within the same window (for example after using a limit reset), the menu now shows the new value instead of keeping the old, higher one. Values from the most recently active session win.

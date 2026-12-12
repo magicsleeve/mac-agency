@@ -277,4 +277,25 @@ import Testing
         run(5, 2000)    // 초기화됨
         #expect(stored() == 5)
     }
+
+    /// 같은 기간이면 더 최근에 활동한 세션의 값: 초기화 쿠폰으로 사용량이 내려가도 반영하고, 쉬던 세션의 예전 값은 무시한다
+    @Test func statuslineFollowsMostRecentlyActiveSession() throws {
+        let box = Sandbox()
+        let idle = box.base + "/idle.jsonl", active = box.base + "/active.jsonl"
+        FileManager.default.createFile(atPath: idle, contents: Data())
+        FileManager.default.createFile(atPath: active, contents: Data())
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: idle)
+        func run(_ used: Double, _ transcript: String) {
+            let input = #"{"transcript_path": "\#(transcript)", "rate_limits": {"seven_day": {"used_percentage": \#(used), "resets_at": 1000}}}"#
+            _ = Statusline.run(Data(input.utf8), box.ctx)
+        }
+        func stored() -> JSON? { box.read("home/usage/claude.json")?["rate_limits"]?["seven_day"]?["used_percentage"] }
+        run(79, idle)
+        run(1, active)   // 쿠폰으로 초기화: 같은 기간인데 줄었다
+        #expect(stored() == 1)
+        run(79, idle)    // 쉬던 세션이 예전 값을 다시 보냄
+        #expect(stored() == 1)
+        run(2, active)
+        #expect(stored() == 2)
+    }
 }
