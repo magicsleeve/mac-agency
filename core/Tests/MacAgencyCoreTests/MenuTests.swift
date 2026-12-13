@@ -313,3 +313,39 @@ import Testing
         #expect(rows.first?["note"] == "초기화됨")
     }
 }
+
+/// 여러 곳(훅·MCP·앱)이 동시에 고쳐 써도 고정이 사라지지 않는다 (상태 폴더 잠금)
+@Test func concurrentPinsAreAllKept() {
+    let box = Sandbox()
+    let count = 24
+    let group = DispatchGroup()
+    for index in 0..<count {
+        group.enter()
+        let ctx = box.ctx
+        Thread.detachNewThread {
+            Pins.add("claude", "s\(index)", project: "p", cwd: "/tmp", targetBundle: nil, ctx)
+            Sessions.setProgress("claude", "s\(index)", task: "t", step: 1, total: 2, done: false, ctx)
+            group.leave()
+        }
+    }
+    #expect(group.wait(timeout: .now() + 10) == .success)
+    #expect(Pins.load(box.ctx).count == count)
+    #expect((0..<count).allSatisfy { Sessions.read("claude", "s\($0)", box.ctx)["progress"] != nil })
+}
+
+/// 로그를 동시에 써도 줄이 섞이거나 빠지지 않는다 (O_APPEND)
+@Test func concurrentLogLinesAreAllKept() {
+    let box = Sandbox()
+    let count = 40
+    let group = DispatchGroup()
+    for index in 0..<count {
+        group.enter()
+        let ctx = box.ctx
+        Thread.detachNewThread {
+            Logs.write(["outcome": .string("n\(index)"), "pad": .string(String(repeating: "x", count: 2000))], ctx)
+            group.leave()
+        }
+    }
+    #expect(group.wait(timeout: .now() + 10) == .success)
+    #expect(Set(box.log.compactMap { $0["outcome"]?.string }).count == count)
+}

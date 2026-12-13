@@ -220,6 +220,17 @@ final class Child {
         return Child(pid: pid, outputFD: captureOutput ? fds[0] : nil)
     }
 
+    /// 기다리지 않고 새 세션으로 띄운다(터미널 열기, 앱으로 이동). 끝나면 전용 스레드가 거둔다:
+    /// 거두지 않으면 상주하는 메뉴 막대 앱에 끝난 자식(좀비)이 하나씩 쌓인다
+    static func detach(_ path: String, _ arguments: [String], directory: String? = nil) {
+        guard let child = spawn(path, arguments, captureOutput: false, newSession: true, directory: directory) else { return }
+        let pid = child.pid
+        Thread.detachNewThread {
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+        }
+    }
+
     var isRunning: Bool {
         if exited { return false }
         var status: Int32 = 0

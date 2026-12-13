@@ -19,6 +19,27 @@ enum Files {
 
     static func remove(_ path: String) { unlink(path) }
 
+    private static let lockDepthKey = "macagency.state-lock-depth"
+
+    /// 상태 폴더의 읽고-고쳐-쓰기 구간(세션 기록·고정·실행 기록)을 프로세스 사이에서 막는다.
+    /// 훅·MCP 서버·메뉴 막대 앱·CLI가 같은 파일을 고쳐 쓰므로, 막지 않으면 나중에 쓴 쪽이 먼저 쓴 변경을 지운다.
+    /// <상태 폴더>/.lock에 flock을 건다. 같은 스레드에서 다시 들어와도 된다(Pins.remove → Sessions.clearProgress).
+    /// 잠금 파일을 열지 못하면 잠금 없이 한다
+    @discardableResult
+    static func locked<T>(_ ctx: Context, _ body: () throws -> T) rethrows -> T {
+        let thread = Thread.current.threadDictionary
+        let depth = thread[lockDepthKey] as? Int ?? 0
+        thread[lockDepthKey] = depth + 1
+        defer { thread[lockDepthKey] = depth == 0 ? nil : depth }
+        if depth > 0 { return try body() }
+        try? FileManager.default.createDirectory(atPath: ctx.stateHome, withIntermediateDirectories: true)
+        let fd = open(ctx.stateHome + "/.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return try body() }
+        defer { close(fd) }  // 닫으면 잠금도 풀린다
+        while flock(fd, LOCK_EX) != 0 && errno == EINTR {}
+        return try body()
+    }
+
     static func readJSON(_ path: String) -> JSON? {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
         return try? JSON.parse(data)

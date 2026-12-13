@@ -81,7 +81,7 @@ public enum Pending {
             if reply["type"]?.string != "ok" { throw CommandError(reply["message"]?.string ?? "응답하지 못했습니다.") }
         }
         if action == "click", let bundle = entry["target_bundle"]?.string, !bundle.isEmpty {
-            _ = Child.spawn("/usr/bin/open", ["-b", bundle], captureOutput: false, newSession: true)
+            Child.detach("/usr/bin/open", ["-b", bundle])
         }
     }
 

@@ -62,7 +62,7 @@ import Testing
     _ = HookRunner.run(hook: "claude/v2_1", event: "PostToolUse", input: Data(permission.dumps().utf8), ctx)
     #expect(finished.wait(timeout: .now() + 3) == .success)
     #expect(sandbox.log.last?["reason"] == "resolved-elsewhere")
-    #expect(Pending.load(ctx).isEmpty)
+    #expect(sandbox.eventually { Pending.load(ctx).isEmpty })  // 허브는 연결이 닫힌 뒤 다른 스레드에서 거둔다
 }
 
 /// 대기 중인 요청이 없으면 PostToolUse는 표시를 남기지 않는다 (도구 호출마다 파일이 쌓이지 않게)

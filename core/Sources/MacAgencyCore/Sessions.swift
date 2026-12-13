@@ -38,30 +38,32 @@ public enum Sessions {
     /// (timeout: 응답을 기다리다 시간이 지났다, handoff: 터미널에 있어서 에이전트 자체 프롬프트로 넘겼다)
     public static func record(_ request: Request, _ status: String, expired: String?, _ ctx: Context) {
         guard !request.session.isEmpty else { return }
-        let transcriptPath = transcript(request)
-        let offset = transcriptPath.flatMap { Files.size($0) }
-        let previous = read(request.agent, request.session, ctx)
-        var data: JSONObject = [
-            "schema": .int(schema), "agent": .string(request.agent), "session": .string(request.session),
-            "status": .string(status), "updated": .double(Files.now),
-            "transcript": transcriptPath.map { .string($0) } ?? .null,
-            "offset": offset.map { .int($0) } ?? .null,
-            "agent_pid": Processes.agentPID(ctx).map { .int($0) } ?? previous["agent_pid"] ?? .null,
-            "target_bundle": previous["target_bundle"] ?? .null,
-        ]
-        if let candidate = previous["target_candidate"] { data["target_candidate"] = candidate }
-        if let progress = carryProgress(previous, stopped: status == "stop") { data["progress"] = progress }
-        if let expired, status == "permission" || status == "stop" {
-            data["expired"] = .object([
-                "kind": .string(request.kind), "title": .string(request.subtitle.isEmpty ? request.title : request.subtitle),
-                "body": .string(request.body), "detail": .string(request.detail),
-                "actions": .array(request.actions.map { .string($0) }), "cwd": .string(request.cwd),
-                "project": .string(request.cwd.isEmpty ? "" : Summary.pathName(request.cwd)),
-                "target_bundle": request.targetBundle.map { .string($0) } ?? .null, "at": .double(Files.now),
-                "reason": .string(expired),
-            ])
+        Files.locked(ctx) {
+            let transcriptPath = transcript(request)
+            let offset = transcriptPath.flatMap { Files.size($0) }
+            let previous = read(request.agent, request.session, ctx)
+            var data: JSONObject = [
+                "schema": .int(schema), "agent": .string(request.agent), "session": .string(request.session),
+                "status": .string(status), "updated": .double(Files.now),
+                "transcript": transcriptPath.map { .string($0) } ?? .null,
+                "offset": offset.map { .int($0) } ?? .null,
+                "agent_pid": Processes.agentPID(ctx).map { .int($0) } ?? previous["agent_pid"] ?? .null,
+                "target_bundle": previous["target_bundle"] ?? .null,
+            ]
+            if let candidate = previous["target_candidate"] { data["target_candidate"] = candidate }
+            if let progress = carryProgress(previous, stopped: status == "stop") { data["progress"] = progress }
+            if let expired, status == "permission" || status == "stop" {
+                data["expired"] = .object([
+                    "kind": .string(request.kind), "title": .string(request.subtitle.isEmpty ? request.title : request.subtitle),
+                    "body": .string(request.body), "detail": .string(request.detail),
+                    "actions": .array(request.actions.map { .string($0) }), "cwd": .string(request.cwd),
+                    "project": .string(request.cwd.isEmpty ? "" : Summary.pathName(request.cwd)),
+                    "target_bundle": request.targetBundle.map { .string($0) } ?? .null, "at": .double(Files.now),
+                    "reason": .string(expired),
+                ])
+            }
+            try? Files.atomicWrite(path(request.agent, request.session, ctx), JSON.object(data).dumps() + "\n")
         }
-        try? Files.atomicWrite(path(request.agent, request.session, ctx), JSON.object(data).dumps() + "\n")
     }
 
     /// 상태 이벤트 훅이 부른다. ended면 기록과 고정을 지운다. process: 에이전트 PID (훅만 넘긴다)
@@ -70,23 +72,25 @@ public enum Sessions {
     public static func setStatus(_ agent: String, _ session: String, _ status: String, process: Int?,
                                  targetBundle: String? = nil, prompted: Bool = false, _ ctx: Context) {
         guard !session.isEmpty else { return }
-        let file = path(agent, session, ctx)
-        if status == "ended" {
-            Pins.remove(agent, session, ctx)
-            Files.remove(file)
-            return
+        Files.locked(ctx) {
+            let file = path(agent, session, ctx)
+            if status == "ended" {
+                Pins.remove(agent, session, ctx)
+                Files.remove(file)
+                return
+            }
+            let previous = read(agent, session, ctx)
+            let target = adoptTarget(previous, observed: targetBundle, guess: { Processes.guessTargetBundle(ctx) })
+            var data: JSONObject = [
+                "schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": .string(status),
+                "updated": .double(Files.now), "transcript": .null, "offset": .null,
+                "agent_pid": process.map { .int($0) } ?? previous["agent_pid"] ?? .null,
+                "target_bundle": target.bundle,
+            ]
+            if let candidate = target.candidate { data["target_candidate"] = candidate }
+            if let progress = carryProgress(previous, stopped: prompted || status == "stop") { data["progress"] = progress }
+            try? Files.atomicWrite(file, JSON.object(data).dumps() + "\n")
         }
-        let previous = read(agent, session, ctx)
-        let target = adoptTarget(previous, observed: targetBundle, guess: { Processes.guessTargetBundle(ctx) })
-        var data: JSONObject = [
-            "schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": .string(status),
-            "updated": .double(Files.now), "transcript": .null, "offset": .null,
-            "agent_pid": process.map { .int($0) } ?? previous["agent_pid"] ?? .null,
-            "target_bundle": target.bundle,
-        ]
-        if let candidate = target.candidate { data["target_candidate"] = candidate }
-        if let progress = carryProgress(previous, stopped: prompted || status == "stop") { data["progress"] = progress }
-        try? Files.atomicWrite(file, JSON.object(data).dumps() + "\n")
     }
 
     /// 에이전트가 MCP update_progress로 알린 진행 상황 (세션 기록의 progress).
@@ -94,24 +98,28 @@ public enum Sessions {
     public static func setProgress(_ agent: String, _ session: String, task: String, step: Int?, total: Int?, done: Bool,
                                    _ ctx: Context) {
         guard !session.isEmpty else { return }
-        var data = read(agent, session, ctx)
-        if data.isEmpty {
-            data = ["schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": "working",
-                    "updated": .double(Files.now), "transcript": .null, "offset": .null, "agent_pid": .null]
+        Files.locked(ctx) {
+            var data = read(agent, session, ctx)
+            if data.isEmpty {
+                data = ["schema": .int(schema), "agent": .string(agent), "session": .string(session), "status": "working",
+                        "updated": .double(Files.now), "transcript": .null, "offset": .null, "agent_pid": .null]
+            }
+            var progress: JSONObject = ["task": .string(task), "at": .double(Files.now)]
+            if let step { progress["step"] = .int(step) }
+            if let total { progress["total_steps"] = .int(total) }
+            if done || (step != nil && total != nil && step! >= total!) { progress["done"] = true }
+            data["progress"] = .object(progress)
+            try? Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n")
         }
-        var progress: JSONObject = ["task": .string(task), "at": .double(Files.now)]
-        if let step { progress["step"] = .int(step) }
-        if let total { progress["total_steps"] = .int(total) }
-        if done || (step != nil && total != nil && step! >= total!) { progress["done"] = true }
-        data["progress"] = .object(progress)
-        try? Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n")
     }
 
     static func clearProgress(_ agent: String, _ session: String, _ ctx: Context) {
-        var data = read(agent, session, ctx)
-        guard data["progress"] != nil else { return }
-        data["progress"] = nil
-        try? Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n")
+        Files.locked(ctx) {
+            var data = read(agent, session, ctx)
+            guard data["progress"] != nil else { return }
+            data["progress"] = nil
+            try? Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n")
+        }
     }
 
     /// 기록을 새로 쓸 때 진행 상황을 넘긴다. 완료 표시 없이 작업이 끝났거나(stop) 새 지시를 받았으면 멈춘 것이다
@@ -177,11 +185,13 @@ public enum Sessions {
     /// 메뉴의 ✕: 시간 초과 표시만 지운다 (세션 상태는 그대로)
     @discardableResult
     public static func clearExpired(_ agent: String, _ session: String, _ ctx: Context) -> Bool {
-        var data = read(agent, session, ctx)
-        guard data["expired"] != nil else { return false }
-        data["expired"] = nil
-        do { try Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n") } catch { return false }
-        return true
+        Files.locked(ctx) {
+            var data = read(agent, session, ctx)
+            guard data["expired"] != nil else { return false }
+            data["expired"] = nil
+            do { try Files.atomicWrite(path(agent, session, ctx), JSON.object(data).dumps() + "\n") } catch { return false }
+            return true
+        }
     }
 
     /// permission | stop | working. 기록이 없거나 오래됐으면 working
@@ -238,16 +248,18 @@ public enum Pins {
     @discardableResult
     static func add(_ agent: String, _ session: String, project: String, cwd: String, targetBundle: String?,
                     launch: String? = nil, _ ctx: Context) -> JSONObject {
-        let pins = load(ctx)
-        if let existing = pins.first(where: { $0["agent"]?.string == agent && $0["session"]?.string == session }) {
-            return existing
+        Files.locked(ctx) {
+            let pins = load(ctx)
+            if let existing = pins.first(where: { $0["agent"]?.string == agent && $0["session"]?.string == session }) {
+                return existing
+            }
+            var pin: JSONObject = ["agent": .string(agent), "session": .string(session), "project": .string(project),
+                                   "cwd": .string(cwd), "target_bundle": targetBundle.map { .string($0) } ?? .null,
+                                   "pinned_at": .double(Files.now)]
+            if let launch, !launch.isEmpty { pin["launch"] = .string(launch) }
+            save(pins + [pin], ctx)
+            return pin
         }
-        var pin: JSONObject = ["agent": .string(agent), "session": .string(session), "project": .string(project),
-                               "cwd": .string(cwd), "target_bundle": targetBundle.map { .string($0) } ?? .null,
-                               "pinned_at": .double(Files.now)]
-        if let launch, !launch.isEmpty { pin["launch"] = .string(launch) }
-        save(pins + [pin], ctx)
-        return pin
     }
 
     /// 대기 요청이 속한 세션을 고정한다
@@ -299,15 +311,17 @@ public enum Pins {
 
     /// 완료한 진행 상황은 그 세션의 터미널(대상 앱)로 돌아오면 지운다. 메뉴 막대 앱이 앱 전환을 보고 부른다. 지웠으면 true
     public static func clearDoneProgress(frontmost: String, _ ctx: Context) -> Bool {
-        var cleared = false
-        for pin in load(ctx) {
-            guard let agent = pin["agent"]?.string, let session = pin["session"]?.string,
-                  Sessions.read(agent, session, ctx)["progress"]?["done"]?.bool == true,
-                  (Sessions.observedTarget(agent, session, ctx) ?? pin["target_bundle"]?.string) == frontmost else { continue }
-            Sessions.clearProgress(agent, session, ctx)
-            cleared = true
+        Files.locked(ctx) {
+            var cleared = false
+            for pin in load(ctx) {
+                guard let agent = pin["agent"]?.string, let session = pin["session"]?.string,
+                      Sessions.read(agent, session, ctx)["progress"]?["done"]?.bool == true,
+                      (Sessions.observedTarget(agent, session, ctx) ?? pin["target_bundle"]?.string) == frontmost else { continue }
+                Sessions.clearProgress(agent, session, ctx)
+                cleared = true
+            }
+            return cleared
         }
-        return cleared
     }
 
     /// menu-state용: 고정한 세션과 지금 상태. 승인 대기가 있으면 그것을, 없으면 답장 대기를 가리킨다
@@ -340,11 +354,13 @@ public enum Pins {
 
     @discardableResult
     public static func remove(_ agent: String, _ session: String, _ ctx: Context) -> Bool {
-        let pins = load(ctx)
-        let kept = pins.filter { !($0["agent"]?.string == agent && $0["session"]?.string == session) }
-        if kept.count != pins.count { save(kept, ctx) }
-        Sessions.clearProgress(agent, session, ctx)  // 진행 상황은 고정한 카드에만 보인다
-        return kept.count != pins.count
+        Files.locked(ctx) {
+            let pins = load(ctx)
+            let kept = pins.filter { !($0["agent"]?.string == agent && $0["session"]?.string == session) }
+            if kept.count != pins.count { save(kept, ctx) }
+            Sessions.clearProgress(agent, session, ctx)  // 진행 상황은 고정한 카드에만 보인다
+            return kept.count != pins.count
+        }
     }
 }
 
@@ -404,7 +420,7 @@ public enum Launch {
             last = whole.upperBound
         }
         line = output + line[last...]
-        _ = Child.spawn("/bin/sh", ["-c", line], captureOutput: false, newSession: true, directory: folder)
+        Child.detach("/bin/sh", ["-c", line], directory: folder)
         return record
     }
 
@@ -440,31 +456,35 @@ public enum Launch {
     /// 세션 시작 훅: MACAGENCY_LAUNCH가 가리키는 실행 기록이 있으면 세션을 고정하고 '!'로 둔다
     @discardableResult
     public static func link(_ agent: String, _ session: String, targetBundle: String?, _ ctx: Context) -> Bool {
-        guard var record = load(ctx.environment["MACAGENCY_LAUNCH"] ?? "", ctx), record["agent"]?.string == agent,
-              !session.isEmpty, let id = record["id"]?.string else { return false }
-        Pins.add(agent, session, project: record["project"]?.string ?? "", cwd: record["folder"]?.string ?? "",
-                 targetBundle: targetBundle, launch: id, ctx)
-        // 첫 지시를 함께 넘겼으면 그 답을 쓰는 중(–), 아니면 첫 지시 대기(!)
-        Sessions.setStatus(agent, session, record["greeting"]?.bool == true ? "working" : "stop", process: nil, ctx)
-        record["session"] = .string(session)
-        record["linked"] = .double(Files.now)
-        try? Files.atomicWrite(recordPath(id, ctx), JSON.object(record).dumps() + "\n")
-        return true
+        Files.locked(ctx) {
+            guard var record = load(ctx.environment["MACAGENCY_LAUNCH"] ?? "", ctx), record["agent"]?.string == agent,
+                  !session.isEmpty, let id = record["id"]?.string else { return false }
+            Pins.add(agent, session, project: record["project"]?.string ?? "", cwd: record["folder"]?.string ?? "",
+                     targetBundle: targetBundle, launch: id, ctx)
+            // 첫 지시를 함께 넘겼으면 그 답을 쓰는 중(–), 아니면 첫 지시 대기(!)
+            Sessions.setStatus(agent, session, record["greeting"]?.bool == true ? "working" : "stop", process: nil, ctx)
+            record["session"] = .string(session)
+            record["linked"] = .double(Files.now)
+            try? Files.atomicWrite(recordPath(id, ctx), JSON.object(record).dumps() + "\n")
+            return true
+        }
     }
 
     /// 고정 첫 지시에 답한 첫 작업 완료인지. 맞으면 표시하고 true (한 번만).
     /// 새 터미널이 맨 앞에 떠 있으니, 이 완료는 터미널을 보고 있어도 메뉴에 올려 첫 지시를 받는다
     public static func takeGreeting(_ agent: String, _ session: String, _ ctx: Context) -> Bool {
         guard !session.isEmpty else { return false }
-        for name in listDirectory(directory(ctx)).filter({ $0.hasSuffix(".json") }) {
-            guard var record = load(String(name.dropLast(5)), ctx), record["agent"]?.string == agent,
-                  record["session"]?.string == session, record["greeting"]?.bool == true,
-                  record["greeted"] == nil, let id = record["id"]?.string else { continue }
-            record["greeted"] = .double(Files.now)
-            try? Files.atomicWrite(recordPath(id, ctx), JSON.object(record).dumps() + "\n")
-            return true
+        return Files.locked(ctx) {
+            for name in listDirectory(directory(ctx)).filter({ $0.hasSuffix(".json") }) {
+                guard var record = load(String(name.dropLast(5)), ctx), record["agent"]?.string == agent,
+                      record["session"]?.string == session, record["greeting"]?.bool == true,
+                      record["greeted"] == nil, let id = record["id"]?.string else { continue }
+                record["greeted"] = .double(Files.now)
+                try? Files.atomicWrite(recordPath(id, ctx), JSON.object(record).dumps() + "\n")
+                return true
+            }
+            return false
         }
-        return false
     }
 
     static func recentPath(_ ctx: Context) -> String { ctx.stateHome + "/recent_folders.json" }
@@ -498,32 +518,36 @@ public enum Logs {
         return lines.suffix(limit).compactMap { (try? JSON.parse($0))?.object }
     }
 
-    public static func write(_ record: JSONObject, _ ctx: Context) {
+    private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    public static func write(_ record: JSONObject, _ ctx: Context) {
         var entry: JSONObject = ["time": .string(formatter.string(from: Date()))]
         entry.merge(record)
         let line = JSON.object(entry).dumps() + "\n"
         let path = ctx.logFile
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
                                                  withIntermediateDirectories: true)
-        if let handle = FileHandle(forWritingAtPath: path) ?? {
-            FileManager.default.createFile(atPath: path, contents: nil)
-            return FileHandle(forWritingAtPath: path)
-        }() {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            let size = handle.offsetInFile
-            try? handle.close()
-            // 훅 여러 개가 동시에 써도 괜찮다: 바꾸는 순간 열려 있던 핸들은 .1에 마저 쓰고, 다음 기록은 새 파일에 간다
-            if size > rotateBytes {
-                let old = path + ".1"
-                try? FileManager.default.removeItem(atPath: old)
-                try? FileManager.default.moveItem(atPath: path, toPath: old)
-            }
-        } else {
+        // O_APPEND: 훅 여러 개가 동시에 써도 한 번의 write는 파일 끝에 붙어 서로 덮지 않는다
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+        guard fd >= 0 else {
             FileHandle.standardError.write(Data("macagency: 로그를 기록하지 못했습니다\n".utf8))
+            return
         }
+        defer { close(fd) }
+        let bytes = Array(line.utf8)
+        _ = bytes.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count) }
+        var mine = stat()
+        guard fstat(fd, &mine) == 0, UInt64(mine.st_size) > rotateBytes else { return }
+        // 회전은 그 파일에 잠금을 걸고 한 번만: 다른 훅이 먼저 바꿨으면(경로가 다른 파일을 가리킴) 그대로 둔다.
+        // 막지 않으면 둘째 훅이 방금 넘긴 .1을 지운다. 바꾸는 순간 열려 있던 핸들은 .1에 마저 쓴다
+        while flock(fd, LOCK_EX) != 0 && errno == EINTR {}
+        var current = stat()
+        guard stat(path, &current) == 0, current.st_ino == mine.st_ino, current.st_dev == mine.st_dev else { return }
+        rename(path, path + ".1")  // 이전 .1은 덮어쓴다
     }
 }
