@@ -551,8 +551,8 @@ struct ClaudeUsage {
 
     let path: String
     var sessions: [String: (limits: JSONObject, received: Double)] = [:]
-    var active: String?
-    var activeAt = 0.0
+    /// 세션별 마지막 활동 신호 시각
+    var activity: [String: Double] = [:]
     var shown: (session: String, limits: JSONObject, received: Double)?
 
     init(path: String) { self.path = path }
@@ -563,24 +563,31 @@ struct ClaudeUsage {
     }
 
     mutating func activity(_ session: String, now: Double) -> Bool {
-        active = session
-        activeAt = now
+        activity[session] = now
         return choose(now: now)
     }
 
     mutating func choose(now: Double) -> Bool {
         sessions = sessions.filter { now - $0.value.received < Self.keepSeconds }
+        activity = activity.filter { now - $0.value < Self.keepSeconds }
+        // 활동 신호 무렵 이후에 값을 보낸 세션 중 가장 최근에 응답을 받은 세션의 값.
+        // 상태표시줄이 없는 세션(claude -p·Agent SDK로 띄운 하위 프로세스)은 신호만 보내고 값은 보내지 않는다.
+        // 예전엔 마지막 신호의 세션만 봐서, 그런 세션이 신호를 보내면 다른 세션의 새 값을 계속 무시했다(2026-12-14)
+        let fresh = activity.compactMap { session, at -> (session: String, at: Double)? in
+            guard let value = sessions[session], value.received >= at - Self.activitySlack else { return nil }
+            return (session, at)
+        }
         var next = shown
-        if let active {
-            // 활동 신호가 온 세션의 값. 그 세션이 신호 무렵에 보낸 값이 아직 없으면 지금 값을 그대로 둔다
-            if let value = sessions[active], value.received >= activeAt - Self.activitySlack {
-                next = (active, value.limits, value.received)
-            }
-        } else if let latest = sessions.max(by: { $0.value.received < $1.value.received }) {
-            // 활동 신호를 아직 못 받았으면(앱을 막 켬) 가장 최근에 받은 값
+        if let best = fresh.max(by: { $0.at < $1.at }), let value = sessions[best.session] {
+            next = (best.session, value.limits, value.received)
+        } else if !activity.keys.contains(where: { sessions[$0] != nil }),
+                  let latest = sessions.max(by: { $0.value.received < $1.value.received }) {
+            // 값을 보내는 세션의 활동 신호를 아직 못 받았으면(앱을 막 켬, 하위 프로세스만 신호를 보냄) 가장 최근에 받은 값.
+            // 그런 세션의 신호는 있는데 신호 무렵의 값이 아직 없으면 지금 값을 그대로 둔다
             next = (latest.key, latest.value.limits, latest.value.received)
         }
-        guard let next else { return false }
+        guard var next else { return false }
+        next.limits = Self.keepingResetWindows(next.limits, previous: shown?.limits, now: now)
         let changed = shown == nil || shown!.session != next.session || JSON.object(shown!.limits) != JSON.object(next.limits)
         if changed || next.received - (shown?.received ?? 0) >= Self.rewriteSeconds {
             shown = next
@@ -590,5 +597,16 @@ struct ClaudeUsage {
             return true
         }
         return false
+    }
+
+    /// Claude Code는 초기화 시각이 지난 창(five_hour 등)을 rate_limits에서 뺀다. 한도에 걸려 요청을 못 보내는 동안엔
+    /// 새 값도 없다. 그대로 따르면 메뉴에서 그 창이 사라지므로, 지난 창은 새 값이 올 때까지 남겨 "초기화됨"으로 보인다
+    static func keepingResetWindows(_ limits: JSONObject, previous: JSONObject?, now: Double) -> JSONObject {
+        guard let previous else { return limits }
+        var merged = limits
+        for (key, window) in previous.pairs where merged[key] == nil {
+            if let resets = window["resets_at"]?.double, resets <= now { merged[key] = window }
+        }
+        return merged
     }
 }

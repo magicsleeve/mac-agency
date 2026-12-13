@@ -302,6 +302,31 @@ import Testing
         toolDone("idle")  // 쉬던 세션도 응답을 받으면 그 세션의 새 값
         send(60, "idle")
         #expect(box.eventually { shown() == 60 })
+        // 상태표시줄이 없는 세션(claude -p 하위 프로세스)의 신호는 값을 멈추지 않는다
+        toolDone("subprocess")
+        toolDone("active")
+        send(61, "active")
+        #expect(box.eventually { shown() == 61 })
+        toolDone("subprocess")
+        send(62, "active")
+        #expect(box.eventually { shown() == 62 })
+    }
+
+    /// 초기화 시각이 지나 Claude Code가 뺀 창은 새 값이 올 때까지 남긴다 ("초기화됨"으로 보인다)
+    @Test func droppedResetWindowIsKept() {
+        let box = Sandbox()
+        func send(_ limits: String) {
+            _ = Statusline.run(Data(#"{"session_id": "s1", "rate_limits": {\#(limits)}}"#.utf8), box.ctx)
+        }
+        func window(_ key: String) -> JSON? { box.read("home/usage/claude.json")?["rate_limits"]?[key] }
+        send(#""five_hour": {"used_percentage": 100, "resets_at": 100}, "seven_day": {"used_percentage": 40, "resets_at": 4000000000}"#)
+        #expect(box.eventually { window("five_hour")?["used_percentage"] == 100 })
+        send(#""seven_day": {"used_percentage": 41, "resets_at": 4000000000}"#)
+        #expect(box.eventually { window("seven_day")?["used_percentage"] == 41 })
+        #expect(window("five_hour")?["resets_at"] == 100)
+        #expect(Usage.claude(box.ctx).first?["note"] == "초기화됨")
+        send(#""five_hour": {"used_percentage": 3, "resets_at": 4000000000}, "seven_day": {"used_percentage": 41, "resets_at": 4000000000}"#)
+        #expect(box.eventually { window("five_hour")?["used_percentage"] == 3 })
     }
 
     /// 초기화 시각이 지난 값은 0과 "초기화됨"으로 보여 준다
