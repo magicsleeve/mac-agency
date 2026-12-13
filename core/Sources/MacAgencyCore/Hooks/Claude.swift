@@ -15,11 +15,10 @@ public struct ClaudeV2_1: HookModule {
     public let events = [("PermissionRequest", EventSpec(1900)), ("Stop", EventSpec(1900))]
     public let statusEvents = [("SessionStart", EventSpec(10)), ("UserPromptSubmit", EventSpec(10)),
                                ("PostToolUse", EventSpec(10)), ("SessionEnd", EventSpec(10))]
-    let label = "Claude"
+    public let label = "Claude"
     /// 터미널 프롬프트가 예/아니오인 게 확실한 도구만 알림에서 승인·거부한다 (mcp__* 포함)
     static let yesNoTools: Set<String> = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep",
                                           "WebFetch", "WebSearch"]
-    static let tailBytes = 256 * 1024
 
     /// Claude 데스크톱 앱 안의 세션: 앱이 승인 요청 알림을 직접 띄운다.
     /// 훅 환경에 CLAUDE_CODE_ENTRYPOINT=claude-desktop, __CFBundleIdentifier=com.anthropic.claudefordesktop이 있다
@@ -31,12 +30,18 @@ public struct ClaudeV2_1: HookModule {
     public init() {}
 
     public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
-        guard let session = payload["session_id"]?.string, !session.isEmpty else { return nil }
-        if event == "SessionStart" { return (session, "started") }
-        return (session, event == "SessionEnd" ? "ended" : "working")
+        sessionStatus(event, payload)
     }
 
-    func waitSeconds(_ event: String) -> Double { timeout(event) - 60 }  // 훅 timeout(SIGTERM) 전에 스스로 정리한다
+    public func observe(_ event: String, _ payload: JSONObject, _ ctx: Context) {
+        guard event == "Stop" || event == "PostToolUse", let session = payload["session_id"]?.string, !session.isEmpty else { return }
+        // 사용량: 응답을 받은 세션(턴 끝·도구 실행 직후)을 메뉴 막대 앱에 알린다. 앱은 이 세션의 상태표시줄 값을 보여 준다
+        HubClient.fire(["type": "activity", "agent": "claude", "session": .string(session)], ctx)
+        // 승인 대기 중에 터미널에서 실행된 도구 호출 (ToolDone)
+        if event == "PostToolUse", let tool = payload["tool_name"]?.string, let input = payload["tool_input"] {
+            ToolDone.mark(session, tool, input, ctx)
+        }
+    }
 
     func summary(_ tool: String, _ inp: JSONObject, _ ctx: Context) -> (String, String) {
         if tool == "AskUserQuestion" {
@@ -67,7 +72,7 @@ public struct ClaudeV2_1: HookModule {
     }
 
     static func lastAssistantText(_ path: String) -> String {
-        guard let lines = Files.tailLines(path, maxBytes: tailBytes) else { return "" }
+        guard let lines = Files.tailLines(path, maxBytes: Hooks.tailBytes) else { return "" }
         for line in lines.reversed() where line.contains("\"assistant\"") {
             guard let record = (try? JSON.parse(line))?.object else { continue }
             let blocks = record["message"]?["content"]?.array ?? []
@@ -81,7 +86,7 @@ public struct ClaudeV2_1: HookModule {
 
     /// 이번 턴에서 도구를 부르기 직전 Claude가 쓴 문장. 사용자의 새 메시지를 만나면 멈춘다
     static func turnIntent(_ path: String) -> String {
-        guard let lines = Files.tailLines(path, maxBytes: tailBytes) else { return "" }
+        guard let lines = Files.tailLines(path, maxBytes: Hooks.tailBytes) else { return "" }
         for line in lines.reversed() {
             guard let record = (try? JSON.parse(line))?.object else { continue }
             let content = record["message"]?["content"]
@@ -138,9 +143,8 @@ public struct ClaudeV2_1: HookModule {
                     body += "\n" + I18n.t("always_allow_rule", ctx) + Summary.clip(Self.suggestionText(suggestions), 80)
                 }
             }
-            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
-                ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
-                ("detail", .string(Summary.toolDetail(tool, .object(inp)))),
+            return permissionRequest(cwd: cwd, subtitle: subtitle, body: body, detail: Summary.toolDetail(tool, .object(inp)), [
+                ("actions", .array(actions.map { .string($0) })),
                 // 메인 에이전트: 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
                 ("focus", subagent ? "skip" : "defer"), ("cancel_on_focus", .bool(subagent)), ("handoff", subagent ? true : nil),
                 // Claude 데스크톱 앱이 같은 요청을 알리므로 배너를 띄우지 않는다(설정으로 켤 수 있다)
@@ -150,21 +154,19 @@ public struct ClaudeV2_1: HookModule {
                 ("timeout", .double(waitSeconds(event))),
                 ("watch", transcript.isEmpty ? nil : toolWatch(transcript, session, tool, inp, ctx)),
                 ("log", ["hook": .string(name), "tool": .string(tool)]),
-                ("cwd", .string(cwd)), ("session", .string(session)),
-            ])
+                ("session", .string(session)),
+            ], ctx)
         }
         if event == "Stop" {
             var message = (payload["last_assistant_message"].flatMap { $0.truthy ? $0.pythonStr : nil }) ?? ""
             if message.isEmpty { message = Self.lastAssistantText(transcript) }
-            if message.isEmpty { message = I18n.t("finished", ctx) }
-            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
-                ("detail", .string(Summary.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
+            return stopRequest(cwd: cwd, message: message, [
+                ("actions", ["reply"]), ("focus", "skip"), ("cancel_on_focus", true),
                 ("timeout", .double(waitSeconds(event))),
                 ("watch", transcript.isEmpty ? nil : ["type": "claude-transcript", "path": .string(transcript), "mode": "prompt"]),
                 ("log", ["hook": .string(name), "stop_hook_active": .bool(payload["stop_hook_active"]?.truthy ?? false)]),
-                ("cwd", .string(cwd)), ("session", .string(session)),
-            ])
+                ("session", .string(session)),
+            ], ctx)
         }
         return nil
     }
@@ -172,15 +174,13 @@ public struct ClaudeV2_1: HookModule {
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
         let outcome = result["outcome"]?.string ?? ""
         if event == "PermissionRequest" && ["allow", "always", "deny"].contains(outcome) {
-            var decision: JSONObject = ["behavior": .string(outcome == "deny" ? "deny" : "allow")]
+            var extra: JSONObject = [:]
             if outcome == "always", let suggestions = payload["permission_suggestions"], suggestions.truthy {
-                decision["updatedPermissions"] = suggestions
+                extra["updatedPermissions"] = suggestions
             }
-            if outcome == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
-            return ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": .object(decision)]]
+            return decisionOutput(behavior: outcome == "deny" ? "deny" : "allow", eventName: event, extra: extra, ctx)
         }
-        let text = (result["text"]?.string ?? "").pyStrip
-        if event == "Stop" && outcome == "reply" && !text.isEmpty { return ["decision": "block", "reason": .string(text)] }
+        if event == "Stop" { return replyOutput(result) }
         // click·dismissed·cancelled 등: 결정 없이 끝내 터미널 프롬프트에서 답하게 한다
         return nil
     }

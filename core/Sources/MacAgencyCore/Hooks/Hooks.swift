@@ -20,6 +20,8 @@ public protocol HookModule {
     var protocolVersion: Int { get }
     var configPath: String { get }
     var layout: String { get }
+    /// 알림 제목 앞에 붙는 이름 (Claude, Codex …)
+    var label: String { get }
     /// 알림 이벤트
     var events: [(String, EventSpec)] { get }
     /// 알림 없이 세션 상태만 기록하는 이벤트
@@ -29,15 +31,67 @@ public protocol HookModule {
     /// 모르는 형식이면 PayloadError
     func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON?
     func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON?
+    /// 모든 훅 입력마다 먼저 불린다 (알림·상태 처리 전). 에이전트별 부가 동작을 둔다
+    func observe(_ event: String, _ payload: JSONObject, _ ctx: Context)
 }
 
 extension HookModule {
     public var protocolVersion: Int { 1 }
     public var statusEvents: [(String, EventSpec)] { [] }
     public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? { nil }
+    public func observe(_ event: String, _ payload: JSONObject, _ ctx: Context) {}
 
     func timeout(_ event: String) -> Double {
         Double(events.first { $0.0 == event }?.1.timeout ?? 1800)
+    }
+
+    /// 요청을 기다리는 시간: 훅 timeout(SIGTERM) 전에 스스로 정리하도록 1분 일찍 끝낸다
+    func waitSeconds(_ event: String) -> Double { timeout(event) - 60 }
+
+    /// 세션 상태 이벤트 (SessionStart → started, SessionEnd → ended, 나머지 → working)
+    func sessionStatus(_ event: String, _ payload: JSONObject, sessionKey: String = "session_id",
+                       start: String = "SessionStart", end: String? = "SessionEnd") -> (session: String, status: String)? {
+        guard let session = payload[sessionKey]?.string, !session.isEmpty else { return nil }
+        if event == start { return (session, "started") }
+        return (session, event == end ? "ended" : "working")
+    }
+
+    /// 도구 호출마다 오는 상태 이벤트 (PostToolUse·postToolUse): 가볍게 넘긴다
+    func isToolEvent(_ event: String) -> Bool { event.lowercased() == "posttooluse" }
+    /// 사용자가 새 지시를 보냈다 (UserPromptSubmit·userPromptSubmitted)
+    func isPromptEvent(_ event: String) -> Bool { event.lowercased().hasPrefix("userprompt") }
+
+    /// 승인 요청. 제목·부제·본문·전체 내용·cwd를 채우고 fields를 덧붙인다
+    func permissionRequest(cwd: String, subtitle: String, body: String, detail: String,
+                           _ fields: [(String, JSON?)], _ ctx: Context) -> JSON {
+        ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body,
+                           [("subtitle", .string(subtitle)), ("detail", .string(detail)), ("cwd", .string(cwd))] + fields)
+    }
+
+    /// 작업 완료 요청. 마지막 메시지가 없으면 "작업을 마쳤어요"로. 본문은 요약, 전체 내용은 메시지 전체
+    func stopRequest(cwd: String, message: String, _ fields: [(String, JSON?)], _ ctx: Context) -> JSON {
+        let message = message.isEmpty ? I18n.t("finished", ctx) : message
+        return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message),
+                                  [("subtitle", .string(I18n.t("task_done", ctx))), ("detail", .string(Summary.fullText(message))),
+                                   ("cwd", .string(cwd))] + fields)
+    }
+
+    /// 승인·거부 결정: {"hookSpecificOutput": {"hookEventName"?, "decision": {"behavior", "message"(거부)}}}
+    func decisionOutput(behavior: String, eventName: String?, extra: JSONObject = [:], _ ctx: Context) -> JSON {
+        var decision: JSONObject = ["behavior": .string(behavior)]
+        decision.merge(extra)
+        if behavior == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
+        var output: JSONObject = [:]
+        if let eventName { output["hookEventName"] = .string(eventName) }
+        output["decision"] = .object(decision)
+        return ["hookSpecificOutput": .object(output)]
+    }
+
+    /// 답장으로 이어가기: 비어 있지 않은 답장이면 {"decision": decision, "reason": 답장}
+    func replyOutput(_ result: JSONObject, decision: String = "block") -> JSON? {
+        guard result["outcome"]?.string == "reply" else { return nil }
+        let text = (result["text"]?.string ?? "").pyStrip
+        return text.isEmpty ? nil : ["decision": .string(decision), "reason": .string(text)]
     }
 }
 
@@ -50,6 +104,8 @@ public enum Hooks {
         "kiro": [KiroV3()],
     ]
     public static let agents = ["claude", "codex", "copilot", "antigravity", "kiro"]
+    /// transcript·세션 기록에서 마지막 메시지를 찾을 때 읽는 끝부분 크기
+    static let tailBytes = 256 * 1024
 
     /// 'codex/v0_172' 형식의 이름으로 변환기를 찾는다
     public static func load(_ name: String) -> HookModule? {
@@ -111,11 +167,7 @@ public enum HookRunner {
             return nil
         }
         capture(hook, event, .object(payload), ctx)
-        // Claude 사용량: 응답을 받은 세션(턴 끝·도구 실행 직후)을 메뉴 막대 앱에 알린다. 앱은 이 세션의 상태표시줄 값을 보여 준다
-        if module.agent == "claude", ["stop", "posttooluse"].contains(event.lowercased()),
-           let session = payload["session_id"]?.string, !session.isEmpty {
-            HubClient.fire(["type": "activity", "agent": "claude", "session": .string(session)], ctx)
-        }
+        module.observe(event, payload, ctx)
         do {
             if module.statusEvents.contains(where: { $0.0 == event }) {
                 // 알림 없이 세션 상태만 기록하고 바로 끝낸다 (도구 호출마다 실행될 수 있어 가볍게)
@@ -131,13 +183,10 @@ public enum HookRunner {
                                        process: Processes.agentPID(ctx), targetBundle: observed, ctx)
                 } else {
                     // 도구 호출마다 오는 PostToolUse는 가볍게 넘긴다(PID를 찾지 않음)
-                    let light = event.lowercased() == "posttooluse"
-                    if light && module.agent == "claude", let tool = payload["tool_name"]?.string, let input = payload["tool_input"] {
-                        ToolDone.mark(update.session, tool, input, ctx)  // 승인 대기 중에 터미널에서 실행된 도구 호출
-                    }
+                    let light = module.isToolEvent(event)
                     Sessions.setStatus(module.agent, update.session, update.status,
                                        process: light ? nil : Processes.agentPID(ctx), targetBundle: observed,
-                                       prompted: event.lowercased().hasPrefix("userprompt"), ctx)
+                                       prompted: module.isPromptEvent(event), ctx)
                 }
                 return nil
             }

@@ -1,7 +1,7 @@
 import Foundation
 
-/// payload[key]가 참인 문자열이면 그 값, 아니면 ""
-func text(_ payload: JSONObject, _ key: String) -> String {
+/// payload[key]가 참인 값이면 그 문자열, 아니면 ""
+func stringField(_ payload: JSONObject, _ key: String) -> String {
     guard let value = payload[key], value.truthy else { return "" }
     return value.pythonStr
 }
@@ -20,42 +20,33 @@ public struct CodexV0_172: HookModule {
     public let events = [("PermissionRequest", EventSpec(1800, matcher: "*")), ("Stop", EventSpec(1800, matcher: "*"))]
     public let statusEvents = [("SessionStart", EventSpec(10, matcher: "*")), ("UserPromptSubmit", EventSpec(10)),
                                ("PostToolUse", EventSpec(10, matcher: "*"))]
-    let label = "Codex"
+    public let label = "Codex"
     static let decidable = ["Bash", "apply_patch"]
 
     public init() {}
 
     public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
-        guard let session = payload["session_id"]?.string, !session.isEmpty else { return nil }
-        return (session, event == "SessionStart" ? "started" : "working")
+        sessionStatus(event, payload, end: nil)
     }
 
     public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
-        let cwd = text(payload, "cwd")
-        var log: JSONObject = ["hook": .string(name)]
-        let common: (JSONObject) -> [(String, JSON?)] = { log in
-            [("cwd", .string(cwd)), ("session", .string(text(payload, "session_id"))), ("log", .object(log))]
-        }
+        let cwd = stringField(payload, "cwd")
+        let common: [(String, JSON?)] = [("session", .string(stringField(payload, "session_id"))), ("focus", "skip"),
+                                         ("cancel_on_focus", true), ("timeout", .double(waitSeconds(event)))]
         if event == "PermissionRequest" {
             guard let tool = payload["tool_name"]?.string, !tool.isEmpty, let input = payload["tool_input"] else {
                 throw PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
             }
             let (subtitle, body) = Summary.summarizeTool(tool, input, ctx)
             let actions = Self.decidable.contains(tool) || tool.hasPrefix("mcp__") ? ["allow", "deny"] : []
-            log["tool"] = .string(tool)
-            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
-                ("subtitle", .string(subtitle)), ("actions", .array(actions.map { .string($0) })),
-                ("detail", .string(Summary.toolDetail(tool, input))),
-                ("focus", "skip"), ("cancel_on_focus", true), ("timeout", .double(timeout(event) - 60)),
-            ] + common(log))
+            return permissionRequest(cwd: cwd, subtitle: subtitle, body: body, detail: Summary.toolDetail(tool, input), [
+                ("actions", .array(actions.map { .string($0) })), ("log", ["hook": .string(name), "tool": .string(tool)]),
+            ] + common, ctx)
         }
         if event == "Stop" {
-            let message = text(payload, "last_assistant_message").isEmpty ? I18n.t("finished", ctx) : text(payload, "last_assistant_message")
-            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
-                ("detail", .string(Summary.fullText(message))), ("focus", "skip"), ("cancel_on_focus", true),
-                ("timeout", .double(timeout(event) - 60)),
-            ] + common(log))
+            return stopRequest(cwd: cwd, message: stringField(payload, "last_assistant_message"), [
+                ("actions", ["reply"]), ("log", ["hook": .string(name)]),
+            ] + common, ctx)
         }
         return nil
     }
@@ -63,13 +54,9 @@ public struct CodexV0_172: HookModule {
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
         let outcome = result["outcome"]?.string ?? ""
         if event == "PermissionRequest" && (outcome == "allow" || outcome == "deny") {
-            var decision: JSONObject = ["behavior": .string(outcome)]
-            if outcome == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
-            return ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": .object(decision)]]
+            return decisionOutput(behavior: outcome, eventName: event, ctx)
         }
-        let reply = (result["text"]?.string ?? "").pyStrip
-        if event == "Stop" && outcome == "reply" && !reply.isEmpty { return ["decision": "block", "reason": .string(reply)] }
-        return nil
+        return event == "Stop" ? replyOutput(result) : nil
     }
 }
 
@@ -86,15 +73,12 @@ public struct CopilotV1_0: HookModule {
     public let events = [("permissionRequest", EventSpec(30)), ("agentStop", EventSpec(30))]
     public let statusEvents = [("sessionStart", EventSpec(10)), ("userPromptSubmitted", EventSpec(10)),
                                ("postToolUse", EventSpec(10)), ("sessionEnd", EventSpec(10))]
-    let label = "Copilot"
-    static let tailBytes = 256 * 1024
+    public let label = "Copilot"
 
     public init() {}
 
     public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
-        guard let session = payload["sessionId"]?.string, !session.isEmpty else { return nil }
-        if event == "sessionStart" { return (session, "started") }
-        return (session, event == "sessionEnd" ? "ended" : "working")
+        sessionStatus(event, payload, sessionKey: "sessionId", start: "sessionStart", end: "sessionEnd")
     }
 
     static func arguments(_ value: JSON?) -> JSON? {
@@ -113,7 +97,7 @@ public struct CopilotV1_0: HookModule {
 
     /// 이번 사용자 메시지 이후의 기록을 최근 것부터
     static func thisTurn(_ path: String) -> [(String?, JSONObject)] {
-        guard let lines = Files.tailLines(path, maxBytes: tailBytes) else { return [] }
+        guard let lines = Files.tailLines(path, maxBytes: Hooks.tailBytes) else { return [] }
         var records: [(String?, JSONObject)] = []
         for line in lines.reversed() {
             guard let record = (try? JSON.parse(line))?.object else { continue }
@@ -146,9 +130,8 @@ public struct CopilotV1_0: HookModule {
     }
 
     public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
-        let cwd = text(payload, "cwd")
-        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(text(payload, "sessionId"))),
-                                         ("focus", "skip"), ("wait", false)]
+        let cwd = stringField(payload, "cwd")
+        let common: [(String, JSON?)] = [("session", .string(stringField(payload, "sessionId"))), ("focus", "skip"), ("wait", false)]
         if event == "permissionRequest" {
             guard let tool = payload["toolName"]?.string, !tool.isEmpty else { throw PayloadError("permissionRequest에 toolName이 없습니다") }
             // 실제 입력은 toolInput. 문서의 toolArgs(JSON 문자열일 수 있음)도 받는다
@@ -159,20 +142,14 @@ public struct CopilotV1_0: HookModule {
                 if !description.isEmpty { input["description"] = .string(description) }
             }
             let (subtitle, body) = Summary.summarizeTool(tool, .object(input), ctx)
-            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
-                ("subtitle", .string(subtitle + I18n.t("click_to_open", ctx))),
-                ("detail", .string(Summary.toolDetail(tool, .object(input)))),
-                ("log", ["hook": .string(name), "tool": .string(tool)]),
-            ] + common)
+            return permissionRequest(cwd: cwd, subtitle: subtitle + I18n.t("click_to_open", ctx), body: body,
+                                     detail: Summary.toolDetail(tool, .object(input)),
+                                     [("log", ["hook": .string(name), "tool": .string(tool)])] + common, ctx)
         }
         if event == "agentStop" {
-            var message = text(payload, "lastAssistantMessage")
+            var message = stringField(payload, "lastAssistantMessage")
             if message.isEmpty { message = Self.lastMessage(Self.eventsPath(payload, ctx)) }
-            if message.isEmpty { message = I18n.t("finished", ctx) }
-            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("detail", .string(Summary.fullText(message))),
-                ("log", ["hook": .string(name)]),
-            ] + common)
+            return stopRequest(cwd: cwd, message: message, [("log", ["hook": .string(name)])] + common, ctx)
         }
         return nil
     }
@@ -198,15 +175,12 @@ public struct KiroV3: HookModule {
     public let events = [("PermissionRequest", EventSpec(1800, matcher: "*")), ("Stop", EventSpec(1800))]
     public let statusEvents = [("SessionStart", EventSpec(10)), ("UserPromptSubmit", EventSpec(10)),
                                ("PostToolUse", EventSpec(10, matcher: "*")), ("SessionEnd", EventSpec(10))]
-    let label = "Kiro"
-    static let tailBytes = 256 * 1024
+    public let label = "Kiro"
 
     public init() {}
 
     public func toStatus(_ event: String, _ payload: JSONObject) -> (session: String, status: String)? {
-        guard let session = payload["session_id"]?.string, !session.isEmpty else { return nil }
-        if event == "SessionStart" { return (session, "started") }
-        return (session, event == "SessionEnd" ? "ended" : "working")
+        sessionStatus(event, payload)
     }
 
     /// 세션 기록 파일. 작업 공간 폴더 이름(해시)을 몰라 sessions 아래 폴더마다 찾는다
@@ -222,7 +196,7 @@ public struct KiroV3: HookModule {
 
     /// 마지막 assistant 기록의 내용: {"payload": {"type": "assistant", "content": "…", "operationType": "Say"}}
     static func lastMessage(_ path: String?) -> String {
-        guard let path, let lines = Files.tailLines(path, maxBytes: tailBytes) else { return "" }
+        guard let path, let lines = Files.tailLines(path, maxBytes: Hooks.tailBytes) else { return "" }
         for line in lines.reversed() where line.contains("\"assistant\"") {
             guard let payload = (try? JSON.parse(line))?["payload"]?.object, payload["type"]?.string == "assistant",
                   let content = payload["content"]?.string, !content.pyStrip.isEmpty else { continue }
@@ -232,42 +206,36 @@ public struct KiroV3: HookModule {
     }
 
     public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
-        let cwd = text(payload, "cwd")
-        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(text(payload, "session_id"))), ("focus", "skip")]
+        let cwd = stringField(payload, "cwd")
+        let session = stringField(payload, "session_id")
+        let common: [(String, JSON?)] = [("session", .string(session)), ("focus", "skip"), ("cancel_on_focus", true),
+                                         ("timeout", .double(waitSeconds(event)))]
         if event == "PermissionRequest" {
             guard let tool = payload["tool_name"]?.string, !tool.isEmpty, let input = payload["tool_input"] else {
                 throw PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
             }
             let (subtitle, body) = Summary.summarizeTool(tool, input, ctx)
-            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
-                ("subtitle", .string(subtitle)), ("actions", ["allow", "deny"]),
-                ("detail", .string(Summary.toolDetail(tool, input))),
+            return permissionRequest(cwd: cwd, subtitle: subtitle, body: body, detail: Summary.toolDetail(tool, input), [
+                ("actions", ["allow", "deny"]),
                 // 훅이 끝나야 Kiro 프롬프트가 뜬다: 넘길 때 메뉴에 "터미널에서 답하세요" 카드를 남긴다
-                ("cancel_on_focus", true), ("handoff", true), ("timeout", .double(timeout(event) - 60)),
+                ("handoff", true),
                 ("log", ["hook": .string(name), "tool": .string(tool),
                          "capability": payload["permission"]?["capability"] ?? .null]),
-            ] + common)
+            ] + common, ctx)
         }
         if event == "Stop" {
-            var message = Self.lastMessage(Self.messagesPath(text(payload, "session_id"), ctx))
-            if message.isEmpty { message = I18n.t("finished", ctx) }
-            return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), Summary.summarizeMessage(message), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
-                ("detail", .string(Summary.fullText(message))), ("cancel_on_focus", true),
-                ("timeout", .double(timeout(event) - 60)), ("log", ["hook": .string(name)]),
-            ] + common)
+            return stopRequest(cwd: cwd, message: Self.lastMessage(Self.messagesPath(session, ctx)), [
+                ("actions", ["reply"]), ("log", ["hook": .string(name)]),
+            ] + common, ctx)
         }
         return nil
     }
 
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
         let outcome = result["outcome"]?.string ?? ""
-        let reply = (result["text"]?.string ?? "").pyStrip
-        if event == "Stop" && outcome == "reply" && !reply.isEmpty { return ["decision": "block", "reason": .string(reply)] }
+        if event == "Stop" { return replyOutput(result) }
         guard event == "PermissionRequest", outcome == "allow" || outcome == "deny" else { return nil }
-        var decision: JSONObject = ["behavior": .string(outcome)]
-        if outcome == "deny" { decision["message"] = .string(I18n.t("denied_by_user", ctx)) }
-        return ["hookSpecificOutput": ["decision": .object(decision)]]
+        return decisionOutput(behavior: outcome, eventName: nil, ctx)  // Kiro 문서 형식엔 hookEventName이 없다
     }
 }
 
@@ -282,7 +250,7 @@ public struct AntigravityV1_5: HookModule {
     public let configPath = "~/.gemini/config/hooks.json"
     public let layout = "named"
     public let events = [("Stop", EventSpec(1800))]
-    let label = "Antigravity"
+    public let label = "Antigravity"
 
     public init() {}
 
@@ -293,23 +261,23 @@ public struct AntigravityV1_5: HookModule {
 
     public func toRequest(_ event: String, _ payload: JSONObject, _ ctx: Context) throws -> JSON? {
         let cwd = Self.cwd(payload)
-        let common: [(String, JSON?)] = [("cwd", .string(cwd)), ("session", .string(text(payload, "conversationId"))),
-                                         ("focus", "skip"), ("cancel_on_focus", true)]
+        let common: [(String, JSON?)] = [("session", .string(stringField(payload, "conversationId"))),
+                                         ("focus", "skip"), ("cancel_on_focus", true), ("timeout", .double(waitSeconds(event)))]
         if event == "PreToolUse" {
             guard let call = payload["toolCall"]?.object, let tool = call["name"]?.string else {
                 throw PayloadError("PreToolUse에 toolCall.name이 없습니다")
             }
             let arguments = call["args"].flatMap { $0.truthy ? $0 : nil } ?? .object([:])
             let (subtitle, body) = Summary.summarizeTool(tool, arguments, ctx)
-            return ProtocolV1.request("permission", agent, Summary.title(label, cwd, I18n.t("permission_request", ctx)), body, [
-                ("subtitle", .string(subtitle)), ("actions", ["allow", "deny"]), ("timeout", 1740),
-                ("detail", .string(Summary.toolDetail(tool, arguments))), ("log", ["hook": .string(name), "tool": .string(tool)]),
-            ] + common)
+            return permissionRequest(cwd: cwd, subtitle: subtitle, body: body, detail: Summary.toolDetail(tool, arguments), [
+                ("actions", ["allow", "deny"]), ("log", ["hook": .string(name), "tool": .string(tool)]),
+            ] + common, ctx)
         }
         if event == "Stop" {
+            // 입력에 마지막 메시지가 없다
             return ProtocolV1.request("stop", agent, Summary.title(label, cwd, I18n.t("task_done", ctx)), I18n.t("finished", ctx), [
-                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]),
-                ("timeout", .double(timeout(event) - 60)), ("log", ["hook": .string(name)]),
+                ("subtitle", .string(I18n.t("task_done", ctx))), ("actions", ["reply"]), ("cwd", .string(cwd)),
+                ("log", ["hook": .string(name)]),
             ] + common)
         }
         return nil
@@ -321,8 +289,6 @@ public struct AntigravityV1_5: HookModule {
         if event == "PreToolUse" && outcome == "deny" {
             return ["decision": "deny", "reason": .string(I18n.t("denied_by_user", ctx))]
         }
-        let reply = (result["text"]?.string ?? "").pyStrip
-        if event == "Stop" && outcome == "reply" && !reply.isEmpty { return ["decision": "continue", "reason": .string(reply)] }
-        return nil
+        return event == "Stop" ? replyOutput(result, decision: "continue") : nil
     }
 }
