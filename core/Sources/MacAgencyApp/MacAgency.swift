@@ -763,6 +763,7 @@ final class Store: ObservableObject {
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let bundle = app.bundleIdentifier else { return }
+            appHub?.setFrontmost(bundle)  // 기다리는 훅이 lsappinfo 없이 맨 앞 앱을 안다
             self?.appActivated(bundle)
         }
         startHub()
@@ -776,6 +777,7 @@ final class Store: ObservableObject {
         Notifications.shared.start()
         if let hub = Hub.start(coreContext, presenter: Notifications.shared) {
             hub.onChange = { [weak self] in Task { @MainActor in self?.scheduleRefresh() } }
+            hub.setFrontmost(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
             appHub = hub
         } else {
             // 업데이트로 다시 시작할 때 이전 앱이 아직 소켓을 쥐고 있을 수 있다. 잠시 뒤 다시 시도한다

@@ -43,10 +43,13 @@ statusline 명령 ─┘   <상태 폴더>/app.sock     └─▶ 사용량 (메
 | 훅 → 앱 | `banner` | 지금 알림을 띄워라(유예·defer 구간이 끝난 시점). 남은 시간을 같이 보낸다 |
 | 훅 → 앱 | `end` | 훅이 끝남(결과·이유 포함). 앱은 카드와 알림을 거둔다 |
 | 앱 → 훅 | `response` | 사용자 응답: allow, always, deny, click, reply(+text), dismiss, typed |
+| 훅 → 앱 | `watch-front` | 맨 앞 앱을 알려 달라(연결 직후, 포커스 확인 전에 보낸다) |
+| 앱 → 훅 | `front` | 맨 앞 앱 번들 id(`bundle`). `watch-front`에 바로 한 번, 그 뒤 앱 전환(`didActivateApplicationNotification`)마다. 앱이 아직 모르면 `known: false` |
 
 - 훅이 죽거나(SIGTERM, 시간 초과) 연결이 끊기면 앱은 카드와 알림을 거둔다. `end`가 없어도 같다.
 - 앱이 죽거나 재시작하면 훅은 연결 끊김(EOF)을 보고 곧바로 결정 없이 끝난다(`cancelled`/`app`/`app-gone`). 앱이 없는 상태로 30분 기다리는 일이 없다.
 - 기다리지 않는 알림(Copilot, `stop.reply` 끔)은 `notify` 한 번 보내고 연결을 닫는다. 앱이 알림을 10분 동안 보여 주고, 누르면 대상 앱을 연다.
+- 훅은 기다리는 동안 맨 앞 앱을 `front` 메시지로 안다(`Engine.Link`). 예전엔 0.3초마다 `lsappinfo`를 두 번 띄웠다. `known: false`일 때만 `lsappinfo`로 묻는다.
 - 키 입력으로 거두기(`keyboard.dismiss_on_typing`)는 앱이 감지하므로, 해당 요청 연결에 `response: typed`를 바로 보낸다(지금의 `Pending.typedIn` 파일 쓰기 대신).
 
 ### 3.2 엔진 변경 (`Engine.ask`)

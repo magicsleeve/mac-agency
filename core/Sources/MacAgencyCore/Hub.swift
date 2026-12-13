@@ -285,6 +285,12 @@ public final class Hub {
     private var waiting: [String: Waiting] = [:]
     private var order: [String] = []
     private var usage: ClaudeUsage
+    /// 맨 앞 앱 (앱이 setFrontmost로 알려 준다). 바깥 nil은 아직 모름
+    private var front: String??
+    /// 맨 앞 앱이 바뀌면 알려 줄 연결 (watch-front를 보낸 훅)
+    private var frontWatchers: [ObjectIdentifier: HubConnection] = [:]
+    /// front 메시지를 보내는 큐: 앱 전환 알림(메인 스레드)이 소켓 쓰기에 막히지 않고, 보내는 순서는 지킨다
+    private let frontQueue = DispatchQueue(label: "macagency.hub.front")
 
     private static let registryLock = NSLock()
     private static var registry: [String: Hub] = [:]
@@ -325,6 +331,24 @@ public final class Hub {
         let connections = waiting.values.map { $0.connection }
         lock.unlock()
         connections.forEach { $0.shutdown() }
+    }
+
+    // MARK: 맨 앞 앱
+
+    /// 맨 앞 앱이 바뀌었다 (앱이 didActivateApplicationNotification을 보고 부른다). 기다리는 훅에 알린다
+    public func setFrontmost(_ bundle: String?) {
+        lock.lock()
+        front = .some(bundle)
+        pushFront(bundle, to: Array(frontWatchers.values))
+        lock.unlock()
+    }
+
+    /// lock 안에서 부른다: 큐에 넣는 순서가 front를 바꾼 순서와 같아야 한다
+    private func pushFront(_ bundle: String?, to targets: [HubConnection], known: Bool = true) {
+        guard !targets.isEmpty else { return }
+        var message: JSONObject = ["type": "front", "bundle": bundle.map { .string($0) } ?? .null]
+        if !known { message["known"] = .bool(false) }
+        frontQueue.async { targets.forEach { $0.send(message) } }
     }
 
     // MARK: 대기열
@@ -433,6 +457,9 @@ public final class Hub {
             }
         }
         // 훅이 끝났거나(정상·시간 초과·죽음) 연결이 끊겼다: 카드와 알림을 거둔다
+        lock.lock()
+        frontWatchers[ObjectIdentifier(connection)] = nil
+        lock.unlock()
         for id in mine { finish(id) }
         connection.close()
     }
@@ -453,6 +480,12 @@ public final class Hub {
             lock.unlock()
             mine.append(id)
             onChange?()
+        case "watch-front":
+            lock.lock()
+            frontWatchers[ObjectIdentifier(connection)] = connection
+            // 모르면 모른다고 바로 답한다: 훅이 첫 답을 기다리느라 늦어지지 않게
+            if let known = front { pushFront(known, to: [connection]) } else { pushFront(nil, to: [connection], known: false) }
+            lock.unlock()
         case "banner":
             guard let id = message["id"]?.string, mine.contains(id) else { return true }
             lock.lock()

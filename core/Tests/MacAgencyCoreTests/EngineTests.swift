@@ -322,3 +322,24 @@ import Testing
     submit(Sandbox.terminal)  // 환경 변수 추정과 같으면 한 번에 바꾼다
     #expect(Sessions.observedTarget("codex", "s1", box.ctx) == Sandbox.terminal)
 }
+
+/// 맨 앞 앱은 메뉴 막대 앱이 연결로 알려 준다(lsappinfo를 띄우지 않는다): 처음 값으로 포커스를 판단하고, 바뀌면 기다리던 요청이 거둬진다
+@Test func frontmostComesFromApp() throws {
+    let box = Sandbox(output: "", delay: "10")
+    box.ctx.environment["MACAGENCY_FRONTMOST"] = nil
+    _ = try UserSettings.set("focus.return_delay_seconds", "0.2", box.ctx)
+    var asked = request("stop", actions: ["reply"])
+    asked.targetBundle = Sandbox.terminal
+
+    box.hub?.setFrontmost(Sandbox.terminal)
+    #expect(Engine.ask(asked, box.ctx) == HookResult("skipped", source: "focus", reason: "target-focused"))
+
+    box.hub?.setFrontmost("com.other.app")
+    let result = ResultBox()
+    let ctx = box.ctx
+    Thread.detachNewThread { result.set(Engine.ask(asked, ctx)) }
+    #expect(box.eventually { !box.banners.isEmpty })
+    box.hub?.setFrontmost(Sandbox.terminal)
+    #expect(result.wait(5) == HookResult("cancelled", source: "focus", reason: "returned-to-app"))
+    #expect(box.log.last?["front"]?.array?.compactMap { $0.array?.last?.string } == ["com.other.app", Sandbox.terminal])
+}
