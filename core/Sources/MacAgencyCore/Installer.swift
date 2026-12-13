@@ -335,14 +335,17 @@ public struct Installer {
         var data = try Installer.readConfig(path)
         let current = data["statusLine"]
         let ours = Installer.isOurStatusline(current)
-        if operation == "install" {
+        switch operation {
+        case "install":
             if let current, current.truthy, !ours {
                 throw CommandError("이미 다른 상태표시줄이 있습니다: \(current.dumps())")
             }
             data["statusLine"] = ["type": "command", "command": .string(statuslineCommand)]
-        } else {
+        case "uninstall":
             guard ours else { return ["operation": .string(operation), "status": "not-installed", "path": .string(path)] }
             data["statusLine"] = nil
+        default:
+            throw CommandError("모르는 동작: \(operation)")
         }
         return ["operation": .string(operation), "status": .string(try Installer.writeConfig(path, data, dryRun: dryRun)),
                 "path": .string(path)]
@@ -365,11 +368,18 @@ public struct Installer {
         if Files.exists(target) && !Installer.isOurApp(target) {
             throw CommandError("\(target)에 다른 앱이 있습니다 — 옮긴 뒤 다시 실행")
         }
-        if Files.exists(target) { try FileManager.default.removeItem(atPath: target) }
         try FileManager.default.createDirectory(atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        // 옆 자리에 먼저 복사하고 바꾼다: 복사가 실패해도 설치된 앱은 그대로 남는다
+        let staging = target + ".installing"
+        try? FileManager.default.removeItem(atPath: staging)
         // ditto: 코드 서명·확장 속성을 그대로 복사한다
-        let copied = run(["/usr/bin/ditto", source, target], 120)
-        if copied.0 != 0 { throw CommandError("앱을 복사하지 못했습니다: \(copied.1.pyStrip)") }
+        let copied = run(["/usr/bin/ditto", source, staging], 120)
+        if copied.0 != 0 {
+            try? FileManager.default.removeItem(atPath: staging)
+            throw CommandError("앱을 복사하지 못했습니다: \(copied.1.pyStrip)")
+        }
+        if Files.exists(target) { try FileManager.default.removeItem(atPath: target) }
+        try FileManager.default.moveItem(atPath: staging, toPath: target)
     }
 
     func removeApp() {
@@ -428,13 +438,15 @@ public struct Installer {
             try Files.atomicWrite(path, content)
             _ = reload()
             return result("installed")
-        default:
+        case "uninstall":
             guard Files.exists(path) else { return result("not-installed") }
             if dryRun { return result("would-remove") }
             _ = run(["/bin/launchctl", "bootout", "\(domain)/\(Installer.appLabel)"], 30)
             Files.remove(path)
             removeApp()
             return result("removed")
+        default:
+            throw CommandError("모르는 동작: \(operation)")
         }
     }
 

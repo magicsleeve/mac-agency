@@ -1984,7 +1984,7 @@ struct SettingsView: View {
                             "Opens a new GitHub issue with version info filled in (no log). Nothing is sent until you submit."))
                 }
                 HStack {
-                    Text(L("메뉴 막대 앱만 꺼져요. 알림과 승인은 계속 동작해요.", "Only the menu bar app quits. Notifications keep working."))
+                    Text(L("끄면 알림·승인 요청을 받지 않아요. 에이전트는 자체 프롬프트로 물어요.", "While quit, MacAgency stays out of the way: agents ask in their own prompts."))
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button(L("MacAgency 종료", "Quit MacAgency")) { NSApplication.shared.terminate(nil) }.font(.caption)

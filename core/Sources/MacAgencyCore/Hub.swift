@@ -365,7 +365,7 @@ public final class Hub {
         presenter?.remove(id)
         var message: JSONObject = ["type": "response", "id": .string(id), "action": .string(action), "source": .string(source)]
         if action == "reply" { message["text"] = .string(text) }
-        item.connection.send(message)
+        guard item.connection.send(message) else { throw CommandError("요청이 이미 끝났습니다.") }
     }
 
     /// 알림에서 누른 결과 (BannerPresenter가 부른다). dismissed는 결정 없이 끝낸다
@@ -457,8 +457,9 @@ public final class Hub {
             guard let id = message["id"]?.string, mine.contains(id) else { return true }
             lock.lock()
             let item = waiting[id]
+            let answered = item?.answered ?? true
             lock.unlock()
-            if let item, !item.answered {
+            if let item, !answered {
                 presenter?.show(banner(item.entry, timeout: message["timeout"]?.double ?? 1800, detached: false), self)
             }
         case "end":

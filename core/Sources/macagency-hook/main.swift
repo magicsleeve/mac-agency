@@ -11,8 +11,9 @@ func argument(_ name: String) -> String? {
 }
 
 guard let hook = argument("--hook"), let event = argument("--event") else {
+    // 2로 끝내면 Claude Code가 "차단"으로 읽어 도구 호출이 막힌다. 훅 명령이 깨져도 에이전트는 막지 않는다
     FileHandle.standardError.write(Data("usage: macagency-hook --hook <agent/module> --event <event>\n".utf8))
-    exit(2)
+    exit(0)
 }
 let ctx = Context(executable: Bundle.main.executablePath ?? CommandLine.arguments[0])
 let input = FileHandle.standardInput.readDataToEndOfFile()

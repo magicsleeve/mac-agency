@@ -143,7 +143,8 @@ final class InstallBox {
         var installer = t.installer
         _ = installer.setup(from: downloaded, statusline: true, emit: { lines.append($0) })
         let installed = t.home + "/Applications/MacAgency.app"
-        #expect(t.calls.contains(["/usr/bin/ditto", downloaded, installed]))
+        #expect(t.calls.contains(["/usr/bin/ditto", downloaded, installed + ".installing"]))
+        #expect(Files.exists(installed + "/Contents/MacOS/MacAgency") && !Files.exists(installed + ".installing"))
         #expect(t.calls.contains(["/usr/bin/xattr", "-dr", "com.apple.quarantine", installed]))
         #expect(t.calls.contains { $0.first == "/bin/launchctl" && $0.contains("bootstrap") })
         #expect(Files.exists(installer.launchAgentPath))

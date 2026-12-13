@@ -54,8 +54,8 @@ func usage(problem: String? = nil) -> Never {
 
 /// 설치·제거 명령의 인자 검사: 모르는 인자(예: --help, 에이전트 이름만 쓴 것)나 값이 빠진 옵션이 있으면
 /// 아무것도 하지 않고 사용법을 보인다. 예전엔 `uninstall --help`가 모든 에이전트 제거로 실행됐다
-func checkOptions(_ flags: Set<String>, valued: Set<String> = []) {
-    var index = 1
+func checkOptions(_ flags: Set<String>, valued: Set<String> = [], from start: Int = 1) {
+    var index = start
     while index < args.count {
         let arg = args[index]
         if valued.contains(arg) {
@@ -115,8 +115,10 @@ case ("doctor", _):
     }
     exit(checks.contains { $0.level == "error" } ? 1 : 0)
 case ("app", _) where args.count >= 2 && ["install", "uninstall", "restart"].contains(args[1]):
+    checkOptions(["--dry-run"], from: 2)
     do { emit(.object(try installer.appOperation(args[1], dryRun: dryRun)), indent: 2) } catch { fail("app", error) }
 case ("statusline", _) where args.count >= 2 && ["install", "uninstall"].contains(args[1]):
+    checkOptions(["--dry-run"], from: 2)
     do { emit(.object(try installer.statusline(args[1], dryRun: dryRun)), indent: 2) } catch { fail("statusline", error) }
 // ---- 에이전트가 실행
 case ("statusline", 1):
