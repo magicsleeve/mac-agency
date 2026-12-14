@@ -125,7 +125,7 @@ public enum Processes {
     public static func frontmostBundle(_ ctx: Context) -> String? {
         if let override = ctx.frontmostOverride { return override.isEmpty ? nil : override }  // 테스트용
         let front = output("/usr/bin/lsappinfo", ["front"]).pyStrip
-        if front.isEmpty { return nil }
+        if front.isEmpty || front == "[ NULL ]" { return nil }  // 맨 앞 앱이 없을 때 (로그에 대상 앱이 "[ NULL ]"로 남았다)
         // "CFBundleIdentifier"="com.jetbrains.pycharm"
         let info = output("/usr/bin/lsappinfo", ["info", "-only", "bundleid", front])
         let value = info.components(separatedBy: "=").last?.pyStrip.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) ?? ""

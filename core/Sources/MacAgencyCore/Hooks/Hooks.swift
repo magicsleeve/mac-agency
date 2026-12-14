@@ -130,6 +130,8 @@ public enum Hooks {
 /// 훅 진입점. 어떤 오류가 나도 결정 없이 끝낸다(fail-open).
 public enum HookRunner {
     static let captureKeep = 20
+    /// 이 앱이 띄운 에이전트 명령(사용량 가져오기)의 환경 표식. 그 안에서 도는 훅은 알림·기록 없이 끝낸다
+    static let internalMarker = "MACAGENCY_INTERNAL"
 
     /// 실제 훅 입력을 저장한다 (state_home/capture 파일이 있을 때만)
     static func capture(_ hook: String, _ event: String, _ payload: JSON, _ ctx: Context) {
@@ -148,6 +150,7 @@ public enum HookRunner {
 
     /// stdin 입력을 처리하고 stdout에 낼 내용을 돌려준다 (없으면 nil)
     public static func run(hook: String, event: String, input: Data, _ ctx: Context) -> String? {
+        if ctx.environment[internalMarker] == "1" { return nil }
         var base: JSONObject = ["hook": .string(hook), "event": .string(event), "outcome": "error", "source": "hook"]
         guard let module = Hooks.load(hook) else {
             base["reason"] = "hook-missing"

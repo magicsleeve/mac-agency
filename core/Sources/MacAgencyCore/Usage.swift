@@ -409,8 +409,10 @@ public enum KiroQuota {
     static func fetch(_ ctx: Context) -> JSONObject {
         guard let kiro = Versions.findBinary("kiro", ctx) else { return ["error": "kiro-missing"] }
         var status: Int32 = 0
-        let output = Processes.output(kiro, ["chat", "--no-interactive", "--output-format", "stream-json", "/usage"],
-                                      timeout: 60, includeErrors: true, status: &status)
+        // V2 엔진을 꼭 집는다: 3.10에서 설정(chat.agentEngine)에 따라 V3로 돌면 "/usage"를 명령이 아닌 질문으로 받아
+        // 모델이 답하고(크레딧 사용), 우리 Stop 훅이 돌아 작업 완료 알림이 떴다(2026-12-14)
+        let output = Processes.output(kiro, ["chat", "--no-interactive", "--agent-engine", "v2", "--output-format", "stream-json", "/usage"],
+                                      timeout: 60, includeErrors: true, status: &status, environment: CommandQuota.environment(ctx))
         let result = finished(output)
         if let session = result?.session { cleanup(session, ctx) }
         guard status == 0, let text = result?.text, !text.isEmpty else {
@@ -430,7 +432,14 @@ public enum KiroQuota {
 /// 에이전트 CLI로 한도를 가져오는 공통 부분: 캐시(usage/<이름>.json), 10분마다 뒤에서 갱신, 실패하면 2분 뒤 다시
 enum CommandQuota {
     static let refreshSeconds = 600.0
-    static let retrySeconds = 120.0
+    /// 실패하면 다시 가져오기까지. 실패는 대개 계속된다(로그인 필요, 에이전트 업데이트로 출력이 바뀜): 짧게 두면 한 번에
+    /// 수 초 걸리는 에이전트 명령을 몇 분마다 다시 돌린다(예전 120초, Kiro가 V3로 돌 땐 그때마다 크레딧을 썼다)
+    static let retrySeconds = 600.0
+
+    /// 사용량을 가져오려고 띄우는 에이전트 명령의 환경. 표식이 있으면 그 명령 안에서 도는 우리 훅은 아무것도 하지 않는다
+    static func environment(_ ctx: Context) -> [String: String] {
+        ctx.environment.merging([HookRunner.internalMarker: "1"]) { _, new in new }
+    }
 
     static func cachePath(_ name: String, _ ctx: Context) -> String { ctx.stateHome + "/usage/\(name).json" }
     static func lockPath(_ name: String, _ ctx: Context) -> String { ctx.stateHome + "/usage/\(name).lock" }
@@ -486,7 +495,8 @@ public enum AntigravityQuota {
     static func fetch(_ ctx: Context) -> JSONObject {
         guard let agy = Versions.findBinary("antigravity", ctx) else { return ["error": "agy-missing"] }
         var status: Int32 = 0
-        let output = Processes.output(agy, ["usage", "--json"], timeout: 60, includeErrors: true, status: &status)
+        let output = Processes.output(agy, ["usage", "--json"], timeout: 60, includeErrors: true, status: &status,
+                                      environment: CommandQuota.environment(ctx))
         let line = output.pyLines.last { $0.hasPrefix("{") } ?? ""
         guard status == 0, let data = (try? JSON.parse(line))?.object, data["status"]?.string == "SUCCESS" else {
             let lower = output.lowercased()

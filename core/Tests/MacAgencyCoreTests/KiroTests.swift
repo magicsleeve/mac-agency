@@ -174,3 +174,20 @@ import Testing
         #expect(!Files.exists(t.home + "/.kiro/hooks/macagency.json"))
     }
 }
+
+/// 사용량을 가져오려고 띄운 에이전트 명령 안에서 도는 훅은 알림·기록 없이 끝난다 (Kiro 3.10이 V3로 돌며 Stop 훅을 실행했다)
+@Test func hooksInsideOwnUsageCommandDoNothing() {
+    let box = Sandbox(output: "dismissed")  // 표식이 없는 쪽은 알림을 닫아 바로 끝낸다
+    var ctx = box.ctx
+    ctx.environment = CommandQuota.environment(box.ctx)
+    let stop: JSON = ["session_id": "s1", "cwd": "/tmp/demo", "hook_event_name": "Stop"]
+    ctx.environment["MACAGENCY_FRONTMOST"] = "com.other.app"  // 터미널을 보고 있지 않다: 표식이 없으면 알림을 띄운다
+    #expect(HookRunner.run(hook: "kiro/v3", event: "Stop", input: Data(stop.dumps().utf8), ctx) == nil)
+    #expect(box.log.isEmpty)
+    #expect(box.banners.isEmpty)
+    var plain = box.ctx
+    plain.environment["MACAGENCY_FRONTMOST"] = "com.other.app"
+    _ = HookRunner.run(hook: "kiro/v3", event: "Stop", input: Data(stop.dumps().utf8), plain)
+    #expect(!box.banners.isEmpty)  // 표식이 없으면 평소대로 알림
+    #expect(!box.log.isEmpty)
+}
