@@ -76,6 +76,16 @@ public enum Processes {
         return (process.kp_eproc.e_ppid, name)
     }
 
+    /// 프로세스가 시작한 시각(1970 기준 초). 프로세스가 없으면 nil
+    static func startTime(_ pid: Int32) -> Double? {
+        var process = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &process, &size, nil, 0) == 0, size > 0 else { return nil }
+        let start = process.kp_proc.p_un.__p_starttime
+        return start.tv_sec == 0 ? nil : Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
+    }
+
     /// 이 프로세스(훅 또는 MCP 서버)를 실행한 에이전트 프로세스의 PID
     public static func agentPID(_ ctx: Context) -> Int? {
         if let pid = ctx.environment["MACAGENCY_AGENT_PID"] { return Int(pid) }  // 테스트용

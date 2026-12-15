@@ -83,12 +83,16 @@ struct ClaudeTranscript: Watcher {
     let agentPID: Int32?
     let command: String?
     var nextCheck = 0.0
-    var runningBefore = Set<Int32>()
-    /// ToolDone: 이 요청과 같은 도구 호출이 끝났다는 표시를 찾을 곳과 이름, 감시를 시작한 시각
+    /// ToolDone: 이 요청과 같은 도구 호출이 끝났다는 표시를 찾을 곳과 이름
     let finished: (folder: String, key: String)?
-    let started = Files.now
+    /// 에이전트가 자식을 띄울 때마다 바로 확인한다 (REPL 안의 짧은 명령은 0.01초 만에 끝나 1초 감시로는 못 본다)
+    let forks: ForkWatch?
+    /// 이 시각 뒤에 시작했거나 끝난 같은 명령만 이 요청의 응답으로 본다. 훅 프로세스가 시작한 시각:
+    /// 감시를 시작한 시각으로 하면, 터미널에서 바로 승인해 감시보다 먼저 시작한 명령을 놓친다(2026-12-16)
+    let since: Double
 
-    init(_ params: JSONObject, finished folder: String? = nil) {
+    init(_ params: JSONObject, finished folder: String? = nil, since: Double? = nil) {
+        self.since = since ?? Processes.startTime(getpid()) ?? Files.now
         path = params["path"]?.string ?? ""
         mode = params["mode"]?.string ?? ""
         tool = params["tool"]?.string
@@ -101,10 +105,24 @@ struct ClaudeTranscript: Watcher {
         } else {
             finished = nil
         }
+        if let agentPID, let command {
+            let since = self.since
+            forks = ForkWatch(agentPID) { child in Self.runs(child, command, since: since) }
+        } else {
+            forks = nil
+        }
         scan()
         stale = candidates.intersection(done)
         prompted = false
-        if command != nil { runningBefore = running() }
+    }
+
+    /// child가 since 뒤에 시작해 이 명령을 실행하는 셸인지. 아직 셸로 바뀌기 전이면 nil
+    static func runs(_ child: Int32, _ command: String, since: Double) -> Bool? {
+        guard let start = Processes.startTime(child), start >= since else { return false }
+        guard let arguments = Processes.arguments(of: child) else { return nil }
+        let line = arguments.joined(separator: " ")
+        guard line.contains("&& eval ") else { return nil }
+        return sameCommand(evaluatedCommand(line), command)
     }
 
     mutating func scan() {
@@ -135,13 +153,12 @@ struct ClaudeTranscript: Watcher {
         }
     }
 
-    /// 에이전트 바로 아래에서 이 명령을 실행 중인 셸의 PID들
+    /// 에이전트 바로 아래에서 since 뒤에 이 명령을 실행하기 시작한 셸의 PID들
     func running() -> Set<Int32> {
         guard let agentPID, let command else { return [] }
         var found = Set<Int32>()
-        for child in Processes.children(of: agentPID) {
-            guard let arguments = Processes.arguments(of: child) else { continue }
-            if sameCommand(evaluatedCommand(arguments.joined(separator: " ")), command) { found.insert(child) }
+        for child in Processes.children(of: agentPID) where Self.runs(child, command, since: since) == true {
+            found.insert(child)
         }
         return found
     }
@@ -152,12 +169,61 @@ struct ClaudeTranscript: Watcher {
         let current = candidates.subtracting(stale)
         if !current.isEmpty && current.isSubset(of: done) { return "resolved-elsewhere" }
         // 터미널에서 승인해 이미 실행이 끝났다 (PostToolUse)
-        if let finished, ToolDone.take(finished.folder, finished.key, since: started) { return "resolved-elsewhere" }
+        if let finished, ToolDone.take(finished.folder, finished.key, since: since) { return "resolved-elsewhere" }
+        if forks?.matched == true { return "resolved-elsewhere" }
         let now = ProcessInfo.processInfo.systemUptime
         if command != nil && now >= nextCheck {
             nextCheck = now + Self.processInterval
-            if !running().subtracting(runningBefore).isEmpty { return "resolved-elsewhere" }  // 터미널에서 승인해 실행이 시작됐다
+            if !running().isEmpty { return "resolved-elsewhere" }  // 터미널에서 승인해 실행이 시작됐다
         }
         return nil
     }
+}
+
+/// 에이전트 프로세스가 자식을 띄우면(kqueue NOTE_FORK) 그 자리에서 새 자식들을 확인한다.
+/// 셸은 띄운 직후엔 아직 에이전트의 인자를 갖고 있어 잠깐(최대 0.05초) 다시 본다. 이 객체가 사라지면 스레드도 끝난다.
+final class ForkWatch {
+    private let state = State()
+
+    final class State {
+        let lock = NSLock()
+        var matched = false
+        var stopped = false
+        func get<T>(_ read: (State) -> T) -> T { lock.lock(); defer { lock.unlock() }; return read(self) }
+    }
+
+    var matched: Bool { state.get { $0.matched } }
+
+    init?(_ agent: Int32, _ check: @escaping (Int32) -> Bool?) {
+        let queue = kqueue()
+        guard queue >= 0 else { return nil }
+        var change = kevent(ident: UInt(agent), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_CLEAR),
+                            fflags: UInt32(NOTE_FORK), data: 0, udata: nil)
+        guard kevent(queue, &change, 1, nil, 0, nil) == 0 else { close(queue); return nil }
+        let state = self.state
+        Thread.detachNewThread {
+            defer { close(queue) }
+            var known = Set<Int32>(Processes.children(of: agent))  // 이미 확인한(셸이 아니거나 다른 명령) 자식
+            while !state.get({ $0.stopped || $0.matched }) {
+                var event = kevent()
+                var wait = timespec(tv_sec: 0, tv_nsec: 300_000_000)
+                guard kevent(queue, nil, 0, &event, 1, &wait) > 0 else { continue }
+                let deadline = ProcessInfo.processInfo.systemUptime + 0.05
+                repeat {
+                    var pending = false
+                    for child in Processes.children(of: agent) where !known.contains(child) {
+                        switch check(child) {
+                        case true?: state.get { $0.matched = true }; return
+                        case false?: known.insert(child)
+                        case nil: pending = true
+                        }
+                    }
+                    if !pending { break }
+                    usleep(1000)
+                } while ProcessInfo.processInfo.systemUptime < deadline
+            }
+        }
+    }
+
+    deinit { state.get { $0.stopped = true } }
 }
