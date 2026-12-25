@@ -2,9 +2,9 @@ import Foundation
 
 /// 내부 표현. 훅 변환기와 엔진 사이의 wire 형식(Protocol.swift)과 분리돼 있다.
 public let kinds = ["permission", "stop"]
-public let allActions = ["allow", "always", "deny", "reply"]
+public let allActions = ["allow", "always", "accept_edits", "deny", "reply"]
 public let focusPolicies = ["defer", "skip"]
-public let outcomes = ["allow", "always", "deny", "reply", "click", "dismissed", "timeout", "cancelled", "skipped", "error"]
+public let outcomes = ["allow", "always", "accept_edits", "deny", "reply", "click", "dismissed", "timeout", "cancelled", "skipped", "error"]
 
 /// wire 요청이 지원하는 프로토콜 형식이 아니다
 public struct ProtocolError: Error, CustomStringConvertible {
@@ -56,6 +56,8 @@ public struct Request {
     public var focusDelay = 0.0
     public var watch: Watch?
     public var targetBundle: String?
+    /// 에이전트를 띄운 앱 (엔진이 채운다. wire 프로토콜에는 없다)
+    public var origin: AppOrigin?
     public var log = JSONObject()
 
     public init(kind: String, agent: String, title: String, body: String) {

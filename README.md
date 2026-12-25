@@ -60,6 +60,10 @@ Uninstall from ⚙ Settings → **Uninstall MacAgency…**. Nothing else to inst
   which doesn't record its limits locally: if `gh` (GitHub CLI) is logged in to github.com, Mac Agency asks GitHub
   through it every 10 minutes. `gh` signs the request; Mac Agency never sees a token. Turn it off in Settings →
   "Fetch Copilot limits from GitHub" to keep everything offline.
+- **Notifications from your own scripts.** Any program or hook can show one:
+  `~/Applications/MacAgency.app/Contents/MacOS/macagency-cli notify --title "Deployed" --message "Took 3 min" --from deploy-script`.
+  Add `--activate com.apple.Terminal` (a bundle identifier) to choose the app a click opens. Mute a sender in Settings →
+  "Notifications by app".
 - **Korean and English.**
 
 The robot in your menu bar (<img src="docs/images/menubar.png" width="16" alt="">) shows how many requests are waiting.

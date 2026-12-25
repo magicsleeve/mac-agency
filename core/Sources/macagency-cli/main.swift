@@ -16,10 +16,13 @@ import MacAgencyCore
 //   macagency mcp --agent <agent>        세션 고정 MCP 서버 (stdio)
 // 메뉴 막대 앱과 같은 동작 (스크립트용)
 //   macagency menu-state | settings [get | set <키> <값> | reset] | launch <agent> <폴더>
+//   macagency apps [set <앱 id|default> <permission|stop|message> <default|notify|menu|ignore> | forget <앱 id>]
 //   macagency pin add <id> | pin remove <agent> <session> | pin expired <agent> <session>
 //   macagency expired clear <agent> <session> | warnings clear <key> <value>
 //   macagency versions check <agent> | usage refresh-copilot|refresh-kiro|refresh-antigravity
-//   macagency respond <id> <allow|always|deny|click|dismiss|reply> [--text 내용]
+//   macagency respond <id> <allow|always|accept_edits|deny|click|dismiss|reply> [--text 내용]
+// 다른 프로그램이 부르는 것
+//   macagency notify --title 제목 --message 내용 --from 보낸 쪽 [--activate 번들 id]
 
 let args = Array(CommandLine.arguments.dropFirst())
 let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
@@ -36,6 +39,8 @@ let hostApp: String? = {
 
 func emit(_ value: JSON, indent: Int? = nil) { print(value.dumps(indent: indent)) }
 
+func emitApps() { emit(["defaults": Apps.defaults(ctx), "apps": Apps.state(ctx)], indent: 2) }
+
 func fail(_ command: String, _ error: Error, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data("macagency \(command): \(error)\n".utf8))
     exit(code)
@@ -46,7 +51,8 @@ func usage(problem: String? = nil) -> Never {
         usage: macagency setup [--statusline] | remove | install | uninstall | status | doctor | app | statusline | mcp
                macagency install [--agent A|all] [--dry-run] [--replace-claudebar] [--hook agent/module]
                macagency uninstall [--agent A|all] [--dry-run]
-               macagency menu-state | settings | launch | pin | expired | warnings | versions | usage | respond
+               macagency menu-state | settings | apps | launch | pin | expired | warnings | versions | usage | respond
+               macagency notify --title T --message M --from ID [--activate BUNDLE_ID]
 
         """).utf8))
     exit(2)
@@ -78,6 +84,28 @@ func agents() -> [String] {
     if chosen == "all" { return Hooks.agents }
     guard Hooks.agents.contains(chosen) else { usage(problem: "모르는 에이전트: \(chosen)") }
     return [chosen]
+}
+
+/// 다른 프로그램이 알림을 띄운다. 에이전트 훅 안에서도 부르므로 stdout에는 아무것도 쓰지 않고(문맥에 들어갈 수 있다),
+/// 실패는 늘 1로 끝낸다(2는 Claude Code 훅이 "차단"으로 읽는다)
+func notify(_ rest: [String]) -> Never {
+    var message: JSONObject = ["type": "message"]
+    var index = 0
+    while index < rest.count {
+        guard ["--title", "--message", "--from", "--activate"].contains(rest[index]), index + 1 < rest.count else {
+            fail("notify", CommandError("모르는 인자이거나 값이 없습니다: \(rest[index])\n"
+                + "usage: macagency-cli notify --title T --message M --from ID [--activate BUNDLE_ID]"))
+        }
+        message[String(rest[index].dropFirst(2))] = .string(rest[index + 1])
+        index += 2
+    }
+    for key in ["title", "message", "from"] where (message[key]?.string ?? "").allSatisfy({ $0.isWhitespace }) {
+        fail("notify", CommandError("--\(key)가 필요합니다"))
+    }
+    guard let reply = HubClient.ask(message, ctx) else { fail("notify", CommandError("MacAgency 앱이 꺼져 있거나 응답하지 않습니다")) }
+    guard reply["type"]?.string == "ok" else { fail("notify", CommandError(reply["message"]?.string ?? "앱이 메시지를 받지 않았습니다")) }
+    if let warning = reply["warning"]?.string { FileHandle.standardError.write(Data("macagency notify: \(warning)\n".utf8)) }
+    exit(0)
 }
 
 let dryRun = args.contains("--dry-run")
@@ -128,6 +156,9 @@ case ("mcp", 3) where args[1] == "--agent" && Installer.mcpAgents.contains(args[
     Mcp.serve(args[2], ctx, readLine: { readLine(strippingNewline: true) }, write: { text in
         FileHandle.standardOutput.write(Data(text.utf8))
     })
+// ---- 다른 프로그램이 실행
+case ("notify", _):
+    notify(Array(args.dropFirst()))
 // ---- 메뉴 막대 앱과 같은 동작
 case ("menu-state", 1):
     emit(MenuState.build(ctx))
@@ -140,6 +171,12 @@ case ("settings", _):
         default: usage()
         }
     } catch { fail("settings", error, code: 2) }
+case ("apps", 1):
+    emitApps()
+case ("apps", 5) where args[1] == "set":
+    do { try Apps.set(args[2], args[3], args[4], ctx); emitApps() } catch { fail("apps", error, code: 2) }
+case ("apps", 3) where args[1] == "forget":
+    do { emit(["removed": .bool(try Apps.forget(args[2], ctx))]) } catch { fail("apps", error) }
 case ("launch", 3):
     do { emit(.object(try Launch.launch(args[1], args[2], ctx))) } catch { fail("launch", error) }
 case ("pin", 3) where args[1] == "add":

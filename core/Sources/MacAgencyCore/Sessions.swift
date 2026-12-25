@@ -19,7 +19,7 @@ public enum Sessions {
     public static func statusAfter(_ request: Request, _ result: HookResult) -> String {
         if !request.wait { return kinds.contains(request.kind) ? request.kind : "working" }
         if request.kind == "permission" {
-            let answered = ["allow", "always", "deny"].contains(result.outcome) || result.reason == "resolved-elsewhere"
+            let answered = ["allow", "always", "accept_edits", "deny"].contains(result.outcome) || result.reason == "resolved-elsewhere"
             return answered ? "working" : "permission"
         }
         if request.kind == "stop" {
@@ -144,7 +144,7 @@ public enum Sessions {
     /// 그래서 한 번 본 다른 앱으로 바로 바꾸지 않는다. 처음 보거나, 환경 변수 추정과 같거나, 두 번 연달아 보면 바꾸고,
     /// 아니면 후보(target_candidate)로만 둔다
     static func adoptTarget(_ previous: JSONObject, observed: String?, guess: () -> String?) -> (bundle: JSON, candidate: JSON?) {
-        let current = previous["target_bundle"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let current = Processes.validBundle(previous["target_bundle"]?.string)
         let candidate = previous["target_candidate"]
         guard let observed, !observed.isEmpty else { return (current.map { .string($0) } ?? .null, candidate) }
         if current == nil || observed == current || observed == guess() || candidate?.string == observed {
@@ -156,8 +156,7 @@ public enum Sessions {
     /// 이 세션의 터미널로 관찰한 앱 (상태 훅이 남긴다). 환경 변수로 추정한 값보다 먼저 쓴다:
     /// Herdr·tmux처럼 TERM_PROGRAM이나 조상 프로세스로는 화면을 그리는 앱을 알 수 없는 경우가 있다
     public static func observedTarget(_ agent: String, _ session: String, _ ctx: Context) -> String? {
-        guard !session.isEmpty, let value = read(agent, session, ctx)["target_bundle"]?.string, !value.isEmpty else { return nil }
-        return value
+        session.isEmpty ? nil : Processes.validBundle(read(agent, session, ctx)["target_bundle"]?.string)
     }
 
     static let keepSeconds = 7.0 * 86400

@@ -56,6 +56,9 @@ macOS에서 **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, **Antigravit
 - **키체인을 쓰지 않습니다.** 사용량은 에이전트가 내 맥에 이미 남긴 파일에서 읽습니다. 예외는 한도를 로컬에 남기지 않는
   Copilot뿐입니다. `gh`(GitHub CLI)가 github.com에 로그인돼 있으면 그것으로 10분마다 GitHub에 물어봅니다. 인증은 `gh`가 하고
   MacAgency는 토큰을 보지 않습니다. 네트워크를 전혀 쓰지 않으려면 설정 → "Copilot 한도를 GitHub에서 가져오기"를 끄세요.
+- **내 스크립트에서도 알림을.** 어떤 프로그램이나 훅에서든 알림을 띄울 수 있습니다:
+  `~/Applications/MacAgency.app/Contents/MacOS/macagency-cli notify --title "배포 완료" --message "3분 걸림" --from deploy-script`.
+  눌렀을 때 열 앱은 `--activate com.apple.Terminal`처럼 번들 id로 정합니다. 보낸 쪽별로 끄려면 설정 → "앱별 알림".
 - **한국어와 영어 지원.**
 
 메뉴 막대의 로봇(<img src="docs/images/menubar.png" width="16" alt="">)이 기다리는 요청 수를 알려 줍니다.

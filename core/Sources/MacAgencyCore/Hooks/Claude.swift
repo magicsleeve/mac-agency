@@ -56,21 +56,6 @@ public struct ClaudeV2_1: HookModule {
         return (subtitle, body)
     }
 
-    static func suggestionText(_ suggestions: [JSON]) -> String {
-        var rules: [String] = []
-        for suggestion in suggestions where suggestion.object != nil {
-            for rule in suggestion["rules"]?.array ?? [] {
-                let toolName = (rule["toolName"] ?? .null).pythonStr
-                if let content = rule["ruleContent"], content.truthy {
-                    rules.append("\(toolName)(\(content.pythonStr))")
-                } else {
-                    rules.append(rule["toolName"].map { $0.pythonStr } ?? "")
-                }
-            }
-        }
-        return rules.filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-
     static func lastAssistantText(_ path: String) -> String {
         guard let lines = Files.tailLines(path, maxBytes: Hooks.tailBytes) else { return "" }
         for line in lines.reversed() where line.contains("\"assistant\"") {
@@ -123,7 +108,8 @@ public struct ClaudeV2_1: HookModule {
             guard let tool = payload["tool_name"]?.string, !tool.isEmpty, let inp = payload["tool_input"]?.object else {
                 throw PayloadError("PermissionRequest에 tool_name/tool_input이 없습니다")
             }
-            let suggestions = (payload["permission_suggestions"].flatMap { $0.truthy ? $0.array : nil }) ?? []
+            let suggestions = ClaudeSuggestions(payload)
+            var detail = Summary.toolDetail(tool, .object(inp))
             var (subtitle, body) = summary(tool, inp, ctx)
             // 서브에이전트의 요청은 훅이 끝나야 터미널 프롬프트가 뜬다(메인 에이전트는 동시에 뜬다).
             // 그래서 Codex처럼 터미널을 보고 있으면 바로 넘기고, 알림을 띄운 뒤 터미널로 돌아오면 거둔다
@@ -138,12 +124,19 @@ public struct ClaudeV2_1: HookModule {
             }
             var actions: [String] = []
             if Self.yesNoTools.contains(tool) || tool.hasPrefix("mcp__") {
-                actions = suggestions.isEmpty ? ["allow", "deny"] : ["allow", "always", "deny"]
-                if !suggestions.isEmpty {
-                    body += "\n" + I18n.t("always_allow_rule", ctx) + Summary.clip(Self.suggestionText(suggestions), 80)
+                actions = ["allow", "deny"]
+                if !suggestions.rules.isEmpty {
+                    actions = ["allow", "always", "deny"]
+                    let rules = suggestions.rulesText(ctx)
+                    let short = Summary.clip(rules, 80)
+                    body += "\n" + I18n.t("always_allow_rule", ctx) + short
+                    if short != rules { detail += "\n\n" + I18n.t("always_allow_rule", ctx) + rules }  // 잘린 규칙은 전체 보기에서
+                } else if suggestions.acceptEdits {
+                    actions = ["allow", "accept_edits", "deny"]
+                    body += "\n" + I18n.t("accept_edits_note", ctx)
                 }
             }
-            return permissionRequest(cwd: cwd, subtitle: subtitle, body: body, detail: Summary.toolDetail(tool, .object(inp)), [
+            return permissionRequest(cwd: cwd, subtitle: subtitle, body: body, detail: detail, [
                 ("actions", .array(actions.map { .string($0) })),
                 // 메인 에이전트: 터미널 프롬프트가 같이 떠 있으니, 보고 있는 동안엔 대기열에만 올리고 기다린다
                 ("focus", subagent ? "skip" : "defer"), ("cancel_on_focus", .bool(subagent)), ("handoff", subagent ? true : nil),
@@ -173,10 +166,13 @@ public struct ClaudeV2_1: HookModule {
 
     public func toOutput(_ event: String, _ payload: JSONObject, _ result: JSONObject, _ ctx: Context) -> JSON? {
         let outcome = result["outcome"]?.string ?? ""
-        if event == "PermissionRequest" && ["allow", "always", "deny"].contains(outcome) {
+        if event == "PermissionRequest" && ["allow", "always", "accept_edits", "deny"].contains(outcome) {
             var extra: JSONObject = [:]
-            if outcome == "always", let suggestions = payload["permission_suggestions"], suggestions.truthy {
-                extra["updatedPermissions"] = suggestions
+            let suggestions = ClaudeSuggestions(payload)
+            if outcome == "always", !suggestions.rules.isEmpty {
+                extra["updatedPermissions"] = .array(suggestions.rules)
+            } else if outcome == "accept_edits", suggestions.acceptEdits {
+                extra["updatedPermissions"] = ClaudeSuggestions.acceptEditsUpdate
             }
             return decisionOutput(behavior: outcome == "deny" ? "deny" : "allow", eventName: event, extra: extra, ctx)
         }

@@ -4,10 +4,10 @@ import UserNotifications
 
 // MARK: - 알림
 
-/// 이 앱이 직접 띄우는 알림. 허브가 부른다(BannerPresenter). 승인·항상 허용·거부·답장 버튼, 누르면 대상 앱으로 이동
+/// 이 앱이 직접 띄우는 알림. 허브가 부른다(BannerPresenter). 승인·항상 허용·편집 자동 허용·거부·답장 버튼, 누르면 대상 앱으로 이동
 final class Notifications: NSObject, UNUserNotificationCenterDelegate, BannerPresenter {
     static let shared = Notifications()
-    static let allow = "ALLOW", always = "ALWAYS", deny = "DENY", reply = "REPLY"
+    static let allow = "ALLOW", always = "ALWAYS", acceptEdits = "ACCEPT_EDITS", deny = "DENY", reply = "REPLY"
 
     private struct Shown {
         let hub: Hub
@@ -31,11 +31,14 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate, BannerPre
         func T(_ ko: String, _ en: String) -> String { language == "ko" ? ko : en }
         let allow = UNNotificationAction(identifier: Self.allow, title: T("승인", "Approve"), options: [])
         let always = UNNotificationAction(identifier: Self.always, title: T("항상 허용", "Always allow"), options: [])
+        let acceptEdits = UNNotificationAction(identifier: Self.acceptEdits, title: T("이 세션의 편집 자동 허용", "Auto-accept edits this session"),
+                                               options: [])
         let deny = UNNotificationAction(identifier: Self.deny, title: T("거부", "Deny"), options: [.destructive])
         let reply = UNTextInputNotificationAction(identifier: Self.reply, title: T("답장", "Reply"), options: [],
                                                   textInputButtonTitle: T("보내기", "Send"),
                                                   textInputPlaceholder: T("다음 지시", "Next instruction"))
-        let sets: [String: [UNNotificationAction]] = ["yesno": [allow, deny], "always": [allow, always, deny], "none": [], "reply": [reply]]
+        let sets: [String: [UNNotificationAction]] = ["yesno": [allow, deny], "always": [allow, always, deny],
+                                                     "edits": [allow, acceptEdits, deny], "none": [], "reply": [reply]]
         center.setNotificationCategories(Set(sets.map { name, actions in
             UNNotificationCategory(identifier: name, actions: actions, intentIdentifiers: [], options: [.customDismissAction])
         }))
@@ -85,6 +88,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate, BannerPre
         switch response.actionIdentifier {
         case Self.allow: item.hub.answered(banner: id, "allow")
         case Self.always: item.hub.answered(banner: id, "always")
+        case Self.acceptEdits: item.hub.answered(banner: id, "accept_edits")
         case Self.deny: item.hub.answered(banner: id, "deny")
         case Self.reply: item.hub.answered(banner: id, "reply", text: (response as? UNTextInputNotificationResponse)?.userText ?? "")
         case UNNotificationDismissActionIdentifier: item.hub.answered(banner: id, "dismissed")

@@ -32,7 +32,7 @@
    "kind": "permission",
    "agent": "claude",
    "title": "Claude · project",
-   "body": "$ git status --short\n항상 허용: Bash(git status:*)",
+   "body": "$ git status --short\n항상 허용: Bash(git status:*) · 이 폴더에 저장",
    "subtitle": "Check working tree",
    "actions": [
     "allow",
@@ -342,7 +342,9 @@
        "toolName": "Bash",
        "ruleContent": "ls:*"
       }
-     ]
+     ],
+     "behavior": "allow",
+     "destination": "localSettings"
     }
    ]
   },
@@ -351,7 +353,7 @@
    "kind": "permission",
    "agent": "claude",
    "title": "Claude · proj",
-   "body": "~/w/a.py\n항상 허용: Edit, Bash(ls:*)",
+   "body": "~/w/a.py\n항상 허용: Edit, Bash(ls:*) · 이 폴더에 저장",
    "subtitle": "파일 수정",
    "actions": [
     "allow",
@@ -395,7 +397,9 @@
           "toolName": "Bash",
           "ruleContent": "ls:*"
          }
-        ]
+        ],
+        "behavior": "allow",
+        "destination": "localSettings"
        }
       ]
      }

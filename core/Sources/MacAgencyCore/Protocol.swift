@@ -64,7 +64,7 @@ public enum ProtocolV1 {
         request.session = try string(data, "session")
         let actions = data["actions"] ?? .array([])
         guard let list = actions.array, list.allSatisfy({ allActions.contains($0.string ?? "") }) else {
-            throw ProtocolError("v1 요청의 actions는 ('allow', 'always', 'deny', 'reply') 중에서 골라야 합니다")
+            throw ProtocolError("v1 요청의 actions는 ('allow', 'always', 'accept_edits', 'deny', 'reply') 중에서 골라야 합니다")
         }
         let chosen = Set(list.compactMap { $0.string })
         request.actions = allActions.filter { chosen.contains($0) }

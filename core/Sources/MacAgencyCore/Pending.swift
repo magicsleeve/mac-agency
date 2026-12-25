@@ -6,7 +6,7 @@ import Foundation
 public enum Pending {
     public static let schema = 1
     public static let version = "0.1.0"  // 대기 항목의 "macagency"
-    static let responses = ["allow", "always", "deny", "click", "reply", "dismiss", "typed"]
+    static let responses = ["allow", "always", "accept_edits", "deny", "click", "reply", "dismiss", "typed"]
     /// 요청의 actions와 상관없이 언제나 쓸 수 있는 응답: 창으로 이동, 결정 없이 닫기, 대상 앱에서 키 입력
     static let alwaysAllowed = ["click", "dismiss", "typed"]
 
@@ -31,6 +31,12 @@ public enum Pending {
 
     /// 요청을 대기 항목으로 (허브에 보내는 형식)
     static func entry(_ request: Request, id: String) -> JSONObject {
+        var entry = base(request, id: id)
+        if let name = request.origin?.name, !name.isEmpty { entry["app"] = .string(name) }
+        return entry
+    }
+
+    private static func base(_ request: Request, id: String) -> JSONObject {
         [
             "schema": .int(schema),
             "macagency": .string(version),

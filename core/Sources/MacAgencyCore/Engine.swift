@@ -125,6 +125,7 @@ public enum Engine {
             "source": .string(result.source),
             "reason": .string(result.reason),
         ]
+        if let origin = request.origin { record["app"] = .string(origin.id) }
         record.merge(request.log)
         if let trace {
             record["target"] = request.targetBundle.map { .string($0) } ?? .null
@@ -153,7 +154,7 @@ public enum Engine {
                 let text = (message["text"]?.string ?? "").pyStrip
                 return text.isEmpty ? HookResult("dismissed", source: source) : HookResult("reply", text: text, source: source)
             }
-            if ["allow", "always", "deny", "click"].contains(action) { return HookResult(action, source: source) }
+            if ["allow", "always", "accept_edits", "deny", "click"].contains(action) { return HookResult(action, source: source) }
         default:
             break
         }
@@ -172,8 +173,13 @@ public enum Engine {
         if let disabled = UserSettings.apply(&request, UserSettings.load(ctx), greeting: greeting) {
             return log(request, HookResult("skipped", source: "settings", reason: disabled), ctx)
         }
+        if request.origin == nil { request.origin = AppOrigin.current(ctx) }
+        if let ignored = Apps.apply(&request, greeting: greeting, ctx) {
+            return log(request, HookResult("skipped", source: "settings", reason: ignored), ctx)
+        }
         if request.targetBundle == nil {
-            request.targetBundle = Sessions.observedTarget(request.agent, request.session, ctx) ?? Processes.guessTargetBundle(ctx)
+            request.targetBundle = Sessions.observedTarget(request.agent, request.session, ctx)
+                ?? (request.origin?.inheritsTerminal == false ? nil : Processes.guessTargetBundle(ctx))
         }
         if greeting { request.focus = "defer" }
         // 메뉴 막대 앱이 꺼져 있으면 관여하지 않는다 (알림·대기열 모두 앱이 맡는다)

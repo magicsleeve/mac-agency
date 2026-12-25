@@ -21,6 +21,7 @@ public enum MenuState {
             "session": .string(entry.truthyString("session") ?? ""),
             "pinned": false,
             "target_bundle": entry["target_bundle"] ?? .null,
+            "app": entry["app"] ?? .null,
         ]
     }
 
@@ -76,6 +77,8 @@ public enum MenuState {
             "agents": .array(result),
             "language": .string(I18n.language(ctx)),
             "settings": UserSettings.state(ctx),
+            "apps": Apps.state(ctx),
+            "app_defaults": Apps.defaults(ctx),
             "recent_folders": .array(Launch.recentFolders(ctx).map { .string($0) }),
             "update": UpdateCheck.state(ctx),  // 새 버전이 있으면 {"version", "url"}
         ]

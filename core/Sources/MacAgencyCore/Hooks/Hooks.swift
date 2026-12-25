@@ -177,6 +177,7 @@ public enum HookRunner {
                 guard let update = module.toStatus(event, payload) else { return nil }
                 let observed = Processes.observedTerminal(event, payload, ctx)
                 if update.status == "started" {
+                    if let origin = AppOrigin.current(ctx) { Apps.note(origin, ctx) }  // 첫 알림 전에도 설정에서 고를 수 있게
                     // + 버튼의 최근 폴더: 세션을 시작한 작업 공간만 (요청의 cwd는 에이전트가 들어간 하위 폴더일 수 있다)
                     if let cwd = payload["cwd"]?.string { Launch.rememberFolder(cwd, ctx) }
                     Launch.link(module.agent, update.session, targetBundle: observed ?? Processes.guessTargetBundle(ctx), ctx)

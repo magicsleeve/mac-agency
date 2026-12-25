@@ -54,9 +54,10 @@ final class Store: ObservableObject {
         // 완료한 진행 상황은 그 세션의 터미널로 돌아오면 지운다 (앱 전환 알림, 권한 불필요)
         activation = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let bundle = app.bundleIdentifier else { return }
-            appHub?.setFrontmost(bundle)  // 기다리는 훅이 lsappinfo 없이 맨 앞 앱을 안다
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            // 기다리는 훅이 lsappinfo 없이 맨 앞 앱을 안다. 번들 id가 없는 앱이면 nil: 이전 앱이 계속 맨 앞인 것으로 남지 않게
+            appHub?.setFrontmost(app.bundleIdentifier)
+            guard let bundle = app.bundleIdentifier else { return }
             self?.appActivated(bundle)
         }
         startHub()
@@ -226,6 +227,21 @@ final class Store: ObservableObject {
             let text = value.arg
             let ok = await core { try UserSettings.set(key, text, coreContext) }
             if !ok { error = L("설정을 저장하지 못했습니다", "Couldn't save the setting") + " (\(key))" }
+            await refresh()
+        }
+    }
+
+    func setAppMode(_ id: String, _ kind: String, _ mode: String) {
+        Task {
+            let ok = await core { try Apps.set(id, kind, mode, coreContext) }
+            if !ok { error = L("설정을 저장하지 못했습니다", "Couldn't save the setting") }
+            await refresh()
+        }
+    }
+
+    func forgetApp(_ id: String) {
+        Task {
+            _ = await core { try Apps.forget(id, coreContext) }
             await refresh()
         }
     }

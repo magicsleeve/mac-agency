@@ -17,6 +17,25 @@ struct MenuState: Decodable {
     let language: String?  // 나중에 추가된 필드
     let recent_folders: [String]?
     let update: UpdateInfo?  // 새 버전 (나중에 추가된 필드)
+    let apps: [AppRow]?  // 에이전트를 띄운 앱과 앱별 알림 방식 (나중에 추가된 필드)
+    let app_defaults: AppDefaults?
+}
+
+/// 앱별 방식을 고르지 않은 앱이 따르는 값: notify | menu | ignore
+struct AppDefaults: Decodable {
+    let permission: String
+    let stop: String
+    let message: String?  // 다른 프로그램이 직접 보낸 메시지: notify | ignore (나중에 추가된 필드)
+}
+
+/// permission·stop·message: default(기본값을 따름) | notify | menu | ignore
+struct AppRow: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let path: String
+    let permission: String
+    let stop: String
+    let message: String?
 }
 
 /// GitHub에 지금보다 높은 버전의 릴리즈가 있다
@@ -156,6 +175,7 @@ struct PendingItem: Decodable, Identifiable {
     let pinned: Bool?
     let target_bundle: String?  // 나중에 추가된 필드
     let detail: String?  // 펼치면 보이는 전체 내용 (나중에 추가된 필드)
+    let app: String?  // 에이전트를 띄운 앱 이름 (나중에 추가된 필드)
 }
 
 /// 고정(핀)한 세션. status: permission(?) | stop(!) | none(-)

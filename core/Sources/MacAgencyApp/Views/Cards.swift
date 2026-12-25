@@ -50,9 +50,10 @@ struct PendingCard: View {
                       : item.kind == "permission" ? L("닫기 — 터미널에서 답해요", "Dismiss — answer in the terminal") : L("닫기", "Dismiss"))
                 .disabled(busy)
             }
-            if !item.project.isEmpty || waiting > 1 {
+            let place = [item.project, item.app ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !place.isEmpty || waiting > 1 {
                 HStack {
-                    Text(item.project).font(.caption).foregroundStyle(.secondary)
+                    Text(place).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if waiting > 1 {
                         Text(L("이 세션 대기 \(waiting)건 · 처리하면 다음 건", "\(waiting) waiting in this session · next after this"))

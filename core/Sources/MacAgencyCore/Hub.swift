@@ -247,7 +247,7 @@ public struct Banner {
     public let title: String
     public let subtitle: String
     public let body: String
-    /// none | yesno | always | reply
+    /// none | yesno | always | edits | reply
     public let buttons: String
     public let timeout: Double
     /// 눌렀을 때 앞으로 가져올 앱 (대상 앱)
@@ -285,6 +285,10 @@ public final class Hub {
     private var waiting: [String: Waiting] = [:]
     private var order: [String] = []
     private var usage: ClaudeUsage
+    /// 직접 보낸 메시지를 띄운 시각 (보낸 쪽별, 최근 1분)
+    private var messageTimes: [String: [Double]] = [:]
+    /// 한 곳에서 1분에 띄울 수 있는 메시지 수. 반복문에서 잘못 부른 프로그램이 알림을 도배하지 않게
+    static let messagesPerMinute = 10
     /// 맨 앞 앱 (앱이 setFrontmost로 알려 준다). 바깥 nil은 아직 모름
     private var front: String??
     /// 맨 앞 앱이 바뀌면 알려 줄 연결 (watch-front를 보낸 훅)
@@ -426,8 +430,9 @@ public final class Hub {
     }
 
     static func buttons(_ actions: [String]) -> String {
-        let key = ["allow", "always", "deny", "reply"].filter { actions.contains($0) }
+        let key = ["allow", "always", "accept_edits", "deny", "reply"].filter { actions.contains($0) }
         if key.contains("always") { return "always" }
+        if key.contains("accept_edits") { return "edits" }
         if key.contains("allow") || key.contains("deny") { return "yesno" }
         return key.contains("reply") ? "reply" : "none"
     }
@@ -438,6 +443,53 @@ public final class Hub {
                buttons: Self.buttons(entry["actions"]?.array?.compactMap { $0.string } ?? []),
                timeout: timeout, activate: entry["target_bundle"]?.string.flatMap { $0.isEmpty ? nil : $0 },
                language: I18n.language(ctx), detached: detached)
+    }
+
+    // MARK: 직접 보낸 메시지
+
+    /// 다른 프로그램이 `macagency-cli notify`로 보낸 메시지를 배너로 띄운다. 대기열에는 올리지 않는다.
+    /// 로그에는 보낸 쪽과 결과만 남기고 내용은 남기지 않는다
+    func message(_ message: JSONObject) -> JSONObject {
+        func text(_ key: String) -> String { (message[key]?.string ?? "").pyStrip }
+        func failure(_ reason: String, _ text: String) -> JSONObject {
+            ["type": "error", "reason": .string(reason), "message": .string(text)]
+        }
+        let from = text("from"), title = Summary.clip(text("title"), 100), body = text("message"), activate = text("activate")
+        guard !from.isEmpty, !title.isEmpty, !body.isEmpty else {
+            return failure("invalid-message", "title, message, from이 모두 있어야 합니다.")
+        }
+        // "default"는 앱별 알림에서 기본값 자체를 가리키는 이름이다
+        guard from != Apps.inherit, from.scalarCount <= 200 else { return failure("invalid-from", "쓸 수 없는 from입니다.") }
+        func log(_ outcome: String, _ reason: String) {
+            Logs.write(["kind": "message", "app": .string(from), "outcome": .string(outcome), "reason": .string(reason)], ctx)
+        }
+        let sender = Apps.sender(from, ctx)
+        Apps.note(sender, ctx)
+        if Apps.mode(from, "message", ctx) == "ignore" {
+            log("skipped", "app-ignored")
+            return ["type": "ok", "shown": .bool(false)]
+        }
+        let now = Files.now
+        lock.lock()
+        messageTimes = messageTimes.mapValues { $0.filter { now - $0 < 60 } }.filter { !$0.value.isEmpty }
+        let allowed = (messageTimes[from]?.count ?? 0) < Self.messagesPerMinute
+        if allowed { messageTimes[from, default: []].append(now) }
+        lock.unlock()
+        guard allowed else {
+            log("skipped", "rate-limited")
+            return failure("rate-limited", "메시지가 너무 잦습니다 (1분에 \(Self.messagesPerMinute)건까지).")
+        }
+        // 누르면 activate 앱을, 없으면 보낸 앱(from이 설치된 앱의 번들 id일 때)을 연다
+        let target = activate.isEmpty ? from : activate
+        let found = Apps.installed(target) != nil
+        presenter?.show(Banner(id: Files.newID(), title: title, subtitle: sender.name,
+                               body: body.scalarCount <= 500 ? body : body.scalarPrefix(499) + "…", buttons: "none",
+                               timeout: Engine.detachedTimeout, activate: found ? target : nil,
+                               language: I18n.language(ctx), detached: true), self)
+        log("shown", "message")
+        var reply: JSONObject = ["type": "ok", "shown": .bool(true)]
+        if !activate.isEmpty && !found { reply["warning"] = .string("설치된 앱이 아니라 눌러도 열리지 않습니다: \(activate)") }
+        return reply
     }
 
     // MARK: 연결 처리
@@ -504,6 +556,9 @@ public final class Hub {
             if let entry = message["entry"]?.object {
                 presenter?.show(banner(entry, timeout: message["timeout"]?.double ?? 600, detached: true), self)
             }
+            return false
+        case "message":
+            connection.send(self.message(message))
             return false
         case "usage":
             guard message["agent"]?.string == "claude", let session = message["session"]?.string, !session.isEmpty,

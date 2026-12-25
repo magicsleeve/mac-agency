@@ -37,13 +37,15 @@ public enum Processes {
         return nil
     }
 
-    /// 이 프로세스의 조상(부모부터, launchd 제외) 실행 파일 경로
-    static func ancestorPaths() -> [String] {
-        var paths: [String] = []
+    static func ancestorPaths() -> [String] { ancestors().map { $0.path } }
+
+    /// 이 프로세스의 조상(부모부터, launchd 제외)과 실행 파일 경로
+    static func ancestors() -> [(pid: Int32, path: String)] {
+        var paths: [(pid: Int32, path: String)] = []
         var pid = getppid()
         for _ in 0..<16 {
             guard pid > 1, let (parent, _) = info(pid) else { break }
-            if let path = executablePath(pid) { paths.append(path) }
+            if let path = executablePath(pid) { paths.append((pid, path)) }
             pid = parent
         }
         return paths
@@ -132,14 +134,21 @@ public enum Processes {
         return front
     }
 
+    /// lsappinfo는 번들 id가 없는 앱이면 "[ NULL ]"을 돌려준다. 예전엔 이 글자가 대상 앱으로 저장돼,
+    /// 터미널을 보고 있어도 알림이 떴다(2026-12-22). 이미 저장된 값도 모르는 것으로 본다
+    static func validBundle(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value != "[ NULL ]" else { return nil }
+        return value
+    }
+
     public static func frontmostBundle(_ ctx: Context) -> String? {
         if let override = ctx.frontmostOverride { return override.isEmpty ? nil : override }  // 테스트용
         let front = output("/usr/bin/lsappinfo", ["front"]).pyStrip
-        if front.isEmpty || front == "[ NULL ]" { return nil }  // 맨 앞 앱이 없을 때 (로그에 대상 앱이 "[ NULL ]"로 남았다)
+        if validBundle(front) == nil { return nil }  // 맨 앞 앱이 없을 때
         // "CFBundleIdentifier"="com.jetbrains.pycharm"
         let info = output("/usr/bin/lsappinfo", ["info", "-only", "bundleid", front])
         let value = info.components(separatedBy: "=").last?.pyStrip.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) ?? ""
-        return value.isEmpty ? nil : value
+        return validBundle(value)
     }
 
     /// pid의 자식 프로세스들
